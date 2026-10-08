@@ -1,6 +1,5 @@
 from langchain_groq import ChatGroq
 from groq import AsyncGroq
-from litellm import token_counter
 from typing import Dict, Any
 from langchain_core.prompts import ChatPromptTemplate
 from backend.app.config.settings import settings
@@ -41,6 +40,7 @@ class GroqLLMService:
         response = await self.llm.ainvoke(prompt)
         
         # Count tokens asynchronously using LiteLLM utility
+        from litellm import token_counter
         prompt_tokens = token_counter(
             model=self.model_name,
             text=prompt.to_string()

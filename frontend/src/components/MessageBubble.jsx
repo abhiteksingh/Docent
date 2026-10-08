@@ -69,13 +69,17 @@ function MessageBubble({
   sources = [],
   token_count,
   citations = [],
+  status = "complete",
   onSelectCitation,
   isLight,
   promptQuestion = "",
   onPinResponse = null,
-  isPinned = false
+  isPinned = false,
+  isGenerating = false
 }) {
-  const hasCitations = role === "assistant" && citations && citations.length > 0;
+  const hasContent = Boolean(content && content.trim());
+  const hasCitations = role === "assistant" && hasContent && citations && citations.length > 0;
+  const isInterrupted = role === "assistant" && (status === "interrupted" || status === "disconnected");
 
   return (
     <div className={`w-full flex flex-col ${role === "user" ? "items-end" : "items-start"} animate-fade-in`}>
@@ -95,14 +99,34 @@ function MessageBubble({
         }`}
       >
         <div>
-          {role === "assistant" 
-            ? formatCleanMessage(content, onSelectCitation, isLight) 
-            : <div className="whitespace-pre-wrap">{content}</div>
-          }
+          {role === "assistant" && !hasContent ? (
+            isGenerating ? (
+              <div className="flex items-center gap-1.5 py-1 select-none">
+                <span className="w-1.5 h-1.5 bg-[#4C8DFF] rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                <span className="w-1.5 h-1.5 bg-[#4C8DFF] rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                <span className="w-1.5 h-1.5 bg-[#4C8DFF] rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
+              </div>
+            ) : (
+              <span className={`italic text-[11px] ${isLight ? "text-zinc-400" : "text-zinc-500"}`}>
+                {isInterrupted ? "Response interrupted." : "No response generated."}
+              </span>
+            )
+          ) : role === "assistant" ? (
+            formatCleanMessage(content, onSelectCitation, isLight) 
+          ) : (
+            <div className="whitespace-pre-wrap">{content}</div>
+          )}
         </div>
+
+        {isInterrupted && (
+          <div className="mt-2 pt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono text-amber-500/90 bg-amber-500/10 border border-amber-500/20 select-none">
+            <span>⚠️</span>
+            <span>{status === "disconnected" ? "Client disconnected" : "Generation stopped"}</span>
+          </div>
+        )}
         
         {/* Action Row for Assistant Messages */}
-        {role === "assistant" && (hasCitations || onPinResponse) && (
+        {role === "assistant" && hasContent && (hasCitations || onPinResponse) && (
           <div className={`mt-2.5 pt-2 border-t flex items-center justify-between gap-2 select-none ${isLight ? "border-slate-200" : "border-[#2A2A2A]/80"}`}>
             <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
               {hasCitations && (

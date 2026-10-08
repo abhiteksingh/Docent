@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import InfoTooltip from '../../components/InfoTooltip';
 
 function EntityExtractorClipboard({
   chatId,
@@ -74,7 +73,6 @@ function EntityExtractorClipboard({
           <div className="flex items-center justify-between border-b border-[#2A2A2A] pb-3 shrink-0">
             <h4 className="text-[10px] font-bold text-[#8E8D88] tracking-widest uppercase flex items-center gap-1">
               <span>SYNTHESIS CLIPBOARD</span>
-              <InfoTooltip text="Store and compile reference snippets from chat citations and documents." />
             </h4>
             <div className="flex items-center gap-2">
               {clipboardItems.length > 0 && (
@@ -161,7 +159,6 @@ function EntityExtractorClipboard({
           <div className="flex items-center justify-between border-b border-[#2A2A2A] pb-3 shrink-0">
             <h4 className="text-[10px] font-bold text-[#8E8D88] tracking-widest uppercase flex items-center gap-1">
               <span>DOCUMENT ENTITIES</span>
-              <InfoTooltip text="Key definitions, dates, and named organizations extracted from the document." />
             </h4>
             {onClose && (
               <button onClick={onClose} className="text-zinc-500 hover:text-white cursor-pointer text-xs">✕</button>

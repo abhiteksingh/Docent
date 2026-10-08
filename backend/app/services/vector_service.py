@@ -1,6 +1,7 @@
 from pinecone import Pinecone, ServerlessSpec
 from langchain_pinecone import PineconeVectorStore
-from langchain_huggingface import HuggingFaceEmbeddings
+from fastembed import TextEmbedding
+from langchain_core.embeddings import Embeddings
 import logging
 from typing import List, Tuple
 from langchain_core.documents import Document
@@ -9,10 +10,24 @@ from fastapi.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
+class FastEmbedAdapter(Embeddings):
+    """
+    Lightweight, ultra-fast embedding adapter powered by ONNX Runtime CPU via FastEmbed.
+    Consumes <80 MB RAM (safe for Render 512 MB ceiling) and eliminates PyTorch import delay.
+    """
+    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2"):
+        self.model = TextEmbedding(model_name=model_name)
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return [embedding.tolist() for embedding in self.model.embed(texts)]
+
+    def embed_query(self, text: str) -> List[float]:
+        return next(self.model.embed([text])).tolist()
+
 class PineconeVectorService:
     def __init__(self):
-        # Initialize local Sentence-Transformers embeddings
-        self.embeddings = HuggingFaceEmbeddings(model_name=settings.embedding_model)
+        # Initialize lightweight ONNX Runtime FastEmbed embeddings
+        self.embeddings = FastEmbedAdapter(model_name=settings.embedding_model)
         
         # Initialize Pinecone Client
         self.pc = Pinecone(api_key=settings.pinecone_api_key)

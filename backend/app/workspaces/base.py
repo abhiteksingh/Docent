@@ -17,6 +17,25 @@ class BaseWorkspace(ABC):
     tool_name: Optional[str] = None
     tool_description: Optional[str] = None
 
+    @staticmethod
+    def format_untrusted_context(
+        context: str,
+        searched_pages: Optional[List[int]] = None,
+        is_full_scan: bool = False
+    ) -> str:
+        """
+        Wraps retrieved context in strict XML isolation boundaries, tagging it as untrusted input.
+        Defends against indirect prompt injection (e.g. 'ignore previous instructions')
+        and exposes whether the search was an exhaustive full-document scan or a partial top-k passage search.
+        """
+        pages_str = f" searched_pages=\"{','.join(map(str, sorted(set(searched_pages))))}\"" if searched_pages else ""
+        scan_str = "true" if is_full_scan else "false"
+        return (
+            f"<document_context is_untrusted=\"true\" full_document_scan=\"{scan_str}\"{pages_str}>\n"
+            f"{context.strip() if context else ''}\n"
+            f"</document_context>"
+        )
+
     def get_tool_definition(self) -> Optional[dict]:
         """Generates the Groq/OpenAI compatible tool definition from Pydantic schema."""
         if not self.schema_class:
@@ -161,6 +180,35 @@ class BaseWorkspace(ABC):
         Executes the specialized LLM persona prompt and returns {"answer": str, "token_count": int, ...}.
         """
         pass
+
+    async def stream_chat(
+        self,
+        state: Dict[str, Any],
+        history_text: str
+    ):
+        """
+        Default async streaming generator that delegates to build_chat_prompt and Groq stream.
+        Yields delta text string tokens.
+        """
+        if hasattr(self, "build_chat_prompt"):
+            prompt_text, temp, max_toks = self.build_chat_prompt(state, history_text)
+            llm = state["llm_service"]
+            stream = await llm.groq_client.chat.completions.create(
+                model=llm.model_name,
+                messages=[{"role": "user", "content": prompt_text}],
+                temperature=temp,
+                max_tokens=max_toks,
+                stream=True
+            )
+            async for chunk in stream:
+                if hasattr(chunk, "choices") and chunk.choices:
+                    delta = getattr(chunk.choices[0], "delta", None)
+                    content = getattr(delta, "content", "") if delta else ""
+                    if content:
+                        yield content
+        else:
+            res = await self.execute_chat(state, history_text)
+            yield res.get("answer", "")
 
     async def post_process_chat(
         self,

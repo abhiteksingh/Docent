@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import API_BASE from '../../api';
-import InfoTooltip from '../../components/InfoTooltip';
+import API_BASE, { authFetch } from '../../api';
 
 const capitalizeTitle = (str = "") => {
   if (!str) return "Document";
@@ -11,7 +10,7 @@ function ContractAuditorSideBar({ chats, chatId, setChats, setChatId, setMessage
   useEffect(() => {
     async function fetchChats() {
       try {
-        const response = await fetch(`${API_BASE}/chats?workspace_type=contract-auditor`);
+        const response = await authFetch(`${API_BASE}/chats?workspace_type=contract-auditor`);
         if (response.ok) {
           const data = await response.json();
           setChats(data.chats);
@@ -26,7 +25,7 @@ function ContractAuditorSideBar({ chats, chatId, setChats, setChatId, setMessage
   const handleChatSelect = async (selectedId) => {
     try {
       setChatId(selectedId);
-      const response = await fetch(`${API_BASE}/messages`, {
+      const response = await authFetch(`${API_BASE}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: selectedId })
@@ -48,7 +47,7 @@ function ContractAuditorSideBar({ chats, chatId, setChats, setChatId, setMessage
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await fetch(`${API_BASE}/delete`, {
+      await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
@@ -118,7 +117,6 @@ function ContractAuditorSideBar({ chats, chatId, setChats, setChatId, setMessage
                   <h4 className="text-[8px] font-bold text-[#FF4C4C] tracking-widest uppercase flex items-center gap-1">
                     <span className="animate-pulse">⚠️</span>
                     <span>MISSING PROTECTIONS</span>
-                    <InfoTooltip placement="top" text="Standard commercial safeguards (e.g. Limitation of Liability limits, Data Processing Addendums) that are absent from this contract draft." />
                   </h4>
                   <div className="space-y-1 max-h-[90px] overflow-y-auto pr-1" style={{ scrollbarWidth: 'thin' }}>
                     {missingClauses.map((clause, idx) => (

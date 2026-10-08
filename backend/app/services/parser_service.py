@@ -7,7 +7,6 @@ import io
 import xml.etree.ElementTree as ET
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
-from rapidocr_onnxruntime import RapidOCR
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from backend.app.config.settings import settings
 from backend.app.config.workspace_registry import IngestionConfig
@@ -32,6 +31,7 @@ def process_doc_pages(doc) -> list[dict]:
                     detail="This scanned document exceeds the maximum limit of 10 pages for OCR processing."
                 )
             if ocr is None:
+                from rapidocr_onnxruntime import RapidOCR
                 ocr = RapidOCR()
             zoom = 2
             mat = fitz.Matrix(zoom, zoom)
@@ -146,52 +146,55 @@ def extract_txt_pages(content_bytes: bytes) -> list[dict]:
         logger.error(f"Text decoding failed: {e}")
         return [{"page": 1, "text": ""}]
 
-async def extract_file_text(files) -> list[dict]:
-    """Universal text parser routing ingestion based on file extension."""
+async def extract_file_text(files: list[tuple[str, bytes]]) -> list[dict]:
+    """Universal text parser routing ingestion based on file extension from (filename, bytes) tuples."""
     all_pages = []
     
-    for file in files:
-        file_bytes = await file.read()
-        filename = file.filename.lower()
+    for item in files:
+        if not isinstance(item, tuple) or len(item) != 2:
+            logger.warning(f"Skipping malformed file payload: {item}")
+            continue
+
+        raw_filename, file_bytes = item
+        filename = (raw_filename or "unnamed_document.txt").strip().lower()
+        display_name = raw_filename or "unnamed_document.txt"
+        
         logger.info(f"Ingesting file: {filename}, size: {len(file_bytes)} bytes")
         
         pages_data = []
-        # Route depending on formats
-        if filename.endswith(".pdf"):
-            try:
-                doc = fitz.open(stream=file_bytes, filetype="pdf")
-                page_count = len(doc)
-                if page_count > 100:
+        try:
+            # Route depending on formats
+            if filename.endswith(".pdf"):
+                try:
+                    doc = fitz.open(stream=file_bytes, filetype="pdf")
+                    page_count = len(doc)
+                    if page_count > 100:
+                        doc.close()
+                        logger.warning(f"PDF {filename} exceeds 100 page limit. Skipping.")
+                        continue
+                    pages_data = await run_in_threadpool(process_doc_pages, doc)
                     doc.close()
-                    raise HTTPException(
-                        status_code=400,
-                        detail="PDF exceeds the maximum limit of 100 pages."
-                    )
-                pages_data = await run_in_threadpool(process_doc_pages, doc)
-                doc.close()
-            except HTTPException as he:
-                raise he
-            except Exception as open_err:
-                logger.error(f"PyMuPDF failed to open document: {open_err}")
-                raise HTTPException(
-                    status_code=400,
-                    detail="Failed to open PDF document."
-                )
-        elif filename.endswith(".docx") or filename.endswith(".doc"):
-            pages_data = extract_docx_pages(file_bytes)
-        elif filename.endswith(".pptx") or filename.endswith(".ppt"):
-            pages_data = extract_pptx_pages(file_bytes)
-        elif filename.endswith(".xlsx") or filename.endswith(".xls"):
-            pages_data = extract_xlsx_pages(file_bytes)
-        elif filename.endswith(".csv"):
-            pages_data = extract_txt_pages(file_bytes)
-        else:
-            # Fallback for plain text, markdown, json, etc.
-            pages_data = extract_txt_pages(file_bytes)
-            
-        for p in pages_data:
-            p["filename"] = file.filename
-        all_pages.extend(pages_data)
+                except Exception as pdf_err:
+                    logger.error(f"Failed to parse PDF {filename}: {pdf_err}")
+                    continue
+            elif filename.endswith((".docx", ".doc")):
+                pages_data = extract_docx_pages(file_bytes)
+            elif filename.endswith((".pptx", ".ppt")):
+                pages_data = extract_pptx_pages(file_bytes)
+            elif filename.endswith((".xlsx", ".xls")):
+                pages_data = extract_xlsx_pages(file_bytes)
+            elif filename.endswith(".csv"):
+                pages_data = extract_txt_pages(file_bytes)
+            else:
+                # Fallback for plain text, markdown, json, extensionless, etc.
+                pages_data = extract_txt_pages(file_bytes)
+                
+            for p in pages_data:
+                p["filename"] = display_name
+            all_pages.extend(pages_data)
+        except Exception as file_err:
+            logger.error(f"Unexpected error processing {filename}: {file_err}")
+            continue
             
     return all_pages
 

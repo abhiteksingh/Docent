@@ -25,7 +25,7 @@ function MessageList({
           <div className="w-12 h-12 rounded-2xl bg-[#4C8DFF]/10 border border-[#4C8DFF]/20 flex items-center justify-center text-xl shadow-inner animate-pulse">⏳</div>
           <div className="space-y-1.5">
             <h4 className={`font-display text-base font-medium ${isLight ? "text-zinc-800" : "text-white"}`}>Reading & Indexing Document...</h4>
-            <p className={`text-xs max-w-xs leading-relaxed ${isLight ? "text-zinc-500" : "text-[#9A9A9A]"}`}>We are analyzing the PDF pages and saving embeddings to your vector store.</p>
+            <p className={`text-xs max-w-xs leading-relaxed ${isLight ? "text-zinc-500" : "text-[#9A9A9A]"}`}>We are analyzing document content and saving embeddings to your vector store.</p>
           </div>
         </div>
       )}
@@ -34,7 +34,7 @@ function MessageList({
         <div className="flex-1 flex flex-col items-center justify-center py-12 text-center space-y-4 select-none">
           <div className="w-12 h-12 rounded-2xl bg-red-950/20 border border-red-500/20 flex items-center justify-center text-xl">⚠️</div>
           <div className="space-y-1.5">
-            <h4 className={`font-display text-base font-medium ${isLight ? "text-red-700" : "text-red-400"}`}>Failed to Index PDF</h4>
+            <h4 className={`font-display text-base font-medium ${isLight ? "text-red-700" : "text-red-400"}`}>Failed to Index Document</h4>
             <p className={`text-xs max-w-xs leading-relaxed ${isLight ? "text-zinc-500" : "text-[#9A9A9A]"}`}>An error occurred while parsing this file. Please delete this session and try again.</p>
           </div>
         </div>
@@ -68,16 +68,18 @@ function MessageList({
             sources={message.sources}
             token_count={message.token_count}
             citations={message.citations}
+            status={message.status}
             onSelectCitation={onSelectCitation}
             isLight={isLight}
             promptQuestion={promptQuestion}
             onPinResponse={onPinResponse}
             isPinned={isPinned}
+            isGenerating={index === messages.length - 1 && chatLoading}
           />
         );
       })}
 
-      {chatLoading && (
+      {chatLoading && !messages.some(m => m.role === "assistant" && !m.content) && (
         <div className="flex justify-start">
           <div className={`rounded-2xl px-4 py-3 text-xs ${isLight ? "bg-zinc-100 border border-zinc-200 text-zinc-650" : "bg-[#161616] border border-[#2A2A2A] text-zinc-300"}`}>
             <div className="flex items-center gap-1.5 select-none">

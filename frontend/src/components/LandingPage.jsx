@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { ROUTES } from '../routes';
-import DataPixelArc from './DataPixelArc';
+import { useAuth } from '../context/AuthContext';
 
 // ScrollReveal component utilizing IntersectionObserver for scroll sliding animations
 function ScrollReveal({ children, className = "", delay = 0, duration = 800, threshold = 0.1, id }) {
@@ -78,8 +78,21 @@ function TypewriterWord({ word = "anything." }) {
 }
 
 function LandingPage({ onStartChat }) {
+  const { user, signOut, openAuthModal } = useAuth();
   const [activeWorkTab, setActiveWorkTab] = useState('Auditor');
   const [contactSent, setContactSent] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const handleLaunchWorkspace = (route, title) => {
+    if (user) {
+      onStartChat(route);
+    } else {
+      openAuthModal({
+        targetRoute: route.path,
+        message: `Sign in to launch ${title}`,
+      });
+    }
+  };
 
   const scrollToSection = (id) => {
     const el = document.getElementById(id);
@@ -108,15 +121,15 @@ function LandingPage({ onStartChat }) {
   };
 
   const testimonials = [
-    { quote: "The Auditor Desk helped us catch a major NDA conflict on Page 8 before signing.", name: "Sarah L.", role: "Corporate Attorney" },
-    { quote: "Notepad Canvas let me draft a full research memo from 5 source papers in under an hour.", name: "David K.", role: "Academic Author" },
-    { quote: "Adjusting model parameters dynamically in the Mental Sandbox made the equations click.", name: "Elena M.", role: "MIT Student" },
-    { quote: "Tracing emails and spreadsheets on the Detective Board solved a 3-week audit in hours.", name: "Mark T.", role: "Financial Auditor" },
-    { quote: "Perfect for compliance review. I can verify regulatory rules instantly.", name: "Chloe J.", role: "Ops Director" },
-    { quote: "We upload quarterly sales reports and inspect numerical trends in the sandbox.", name: "Marcus P.", role: "Business Lead" },
+    { quote: "The Contract Auditor helped us catch a major NDA liability exclusion on Page 8 before signing.", name: "Sarah L.", role: "Corporate Attorney" },
+    { quote: "The Spaced Learning workspace let me generate SuperMemo SM-2 flashcard decks and concept maps in minutes.", name: "David K.", role: "Academic Author" },
+    { quote: "Adjusting model parameters dynamically in the Spreadsheet Analytics sandbox made the equations click.", name: "Elena M.", role: "MIT Student" },
+    { quote: "The Mock Interview Simulator and ATS audit gave me razor-sharp alignment for technical lead interviews.", name: "Mark T.", role: "Senior Software Engineer" },
+    { quote: "Perfect for compliance review. I can verify regulatory rules and citations instantly.", name: "Chloe J.", role: "Ops Director" },
+    { quote: "We upload quarterly sales reports and inspect numerical trends in the analytics sandbox.", name: "Marcus P.", role: "Business Lead" },
     { quote: "JetBrains Mono on citation chips makes it feel so technical and precise.", name: "Liam R.", role: "CS Major" },
     { quote: "Brings extreme confidence to our policy reviews. No more reading text guides for hours.", name: "Sophia A.", role: "HR Director" },
-    { quote: "Docent changed the way we handle complex forensic data filings.", name: "Tom W.", role: "Venture Analyst" }
+    { quote: "Docent changed the way we audit complex legal and financial documents.", name: "Tom W.", role: "Venture Analyst" }
   ];
 
   const [activeTabLogs, setActiveTabLogs] = useState([]);
@@ -150,37 +163,91 @@ function LandingPage({ onStartChat }) {
           <span className="w-2 h-2 bg-[#9DB2BF] rounded-full mt-1 shadow-[0_0_10px_#9DB2BF]"></span>
         </div>
         
-        <div className="flex items-center gap-8 text-xs uppercase tracking-wider text-[#9DB2BF] font-mono font-medium">
-          <button onClick={() => scrollToSection("trusted-section")} className="hover:text-[#DDE6ED] transition-colors duration-200 cursor-pointer bg-transparent border-0 uppercase">Citations & Trust</button>
-          <button onClick={() => scrollToSection("how-it-works-section")} className="hover:text-[#DDE6ED] transition-colors duration-200 cursor-pointer bg-transparent border-0 uppercase">How it works</button>
-          <button onClick={() => scrollToSection("workspaces")} className="hover:text-[#DDE6ED] transition-colors duration-200 cursor-pointer bg-transparent border-0 uppercase">Workspaces</button>
-          <button onClick={() => scrollToSection("contact-us")} className="hover:text-[#DDE6ED] transition-colors duration-200 cursor-pointer bg-transparent border-0 uppercase">Contact Us</button>
+        <div className="flex items-center gap-6 md:gap-8 text-xs font-mono font-medium">
+          <div className="hidden md:flex items-center gap-6 uppercase tracking-wider text-[#9DB2BF]">
+            <button onClick={() => scrollToSection("trusted-section")} className="hover:text-[#DDE6ED] transition-colors duration-200 cursor-pointer bg-transparent border-0 uppercase">Citations & Trust</button>
+            <button onClick={() => scrollToSection("how-it-works-section")} className="hover:text-[#DDE6ED] transition-colors duration-200 cursor-pointer bg-transparent border-0 uppercase">How it works</button>
+            <button onClick={() => scrollToSection("workspaces")} className="hover:text-[#DDE6ED] transition-colors duration-200 cursor-pointer bg-transparent border-0 uppercase">Workspaces</button>
+            <button onClick={() => scrollToSection("contact-us")} className="hover:text-[#DDE6ED] transition-colors duration-200 cursor-pointer bg-transparent border-0 uppercase">Contact Us</button>
+          </div>
+
+          {/* Dynamic Auth / User Section */}
+          <div className="flex items-center gap-3">
+            {user ? (
+              <div className="relative">
+                  <button
+                    onClick={() => setProfileOpen(!profileOpen)}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#121824] border border-[#27374D] hover:border-[#526D82] text-[#DDE6ED] text-xs font-mono transition-all cursor-pointer"
+                  >
+                    <span className="w-5 h-5 rounded-full bg-[#27374D] text-[#9DB2BF] flex items-center justify-center text-[10px] font-bold">
+                      {user.email ? user.email.charAt(0).toUpperCase() : 'U'}
+                    </span>
+                    <span className="hidden sm:inline-block max-w-[100px] truncate text-[11px] text-[#9DB2BF]">
+                      {user.email?.split('@')[0]}
+                    </span>
+                    <span className="text-[10px] text-[#9DB2BF]">▾</span>
+                  </button>
+
+                  {profileOpen && (
+                    <div className="absolute right-0 mt-2 w-52 bg-[#121824] border border-[#27374D] rounded-xl p-3 shadow-2xl z-50 text-left">
+                      <p className="text-[10px] font-mono text-[#9DB2BF] uppercase tracking-wider mb-1">Signed in as</p>
+                      <p className="text-xs font-mono text-[#DDE6ED] truncate mb-3 pb-2 border-b border-[#27374D]">{user.email}</p>
+                      <button
+                        onClick={async () => {
+                          setProfileOpen(false);
+                          await signOut();
+                        }}
+                        className="w-full text-left text-xs font-sans text-red-400 hover:text-red-300 hover:bg-red-500/10 px-2 py-1.5 -mx-2 rounded-lg transition-all cursor-pointer bg-transparent border-0 flex items-center gap-2 group"
+                      >
+                        <svg
+                          className="w-3.5 h-3.5 shrink-0 text-red-400 group-hover:text-red-300 transition-colors"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                          <polyline points="16 17 21 12 16 7" />
+                          <line x1="21" y1="12" x2="9" y2="12" />
+                        </svg>
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+            ) : (
+              <button
+                onClick={() => openAuthModal()}
+                className="bg-[#27374D] hover:bg-[#526D82] text-[#DDE6ED] border border-[#526D82]/60 px-4 py-2 rounded-full text-xs font-sans font-semibold transition-all cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(82,109,130,0.4)]"
+              >
+                Sign In / Sign Up
+              </button>
+            )}
+          </div>
         </div>
       </nav>
 
       {/* Hero Section with Interactive WebGL Pixel Arc Background */}
       <header className="relative max-w-6xl mx-auto px-6 pt-20 pb-28 text-center z-20 overflow-visible">
         
-        {/* WebGL Pixel Arc Canvas with seamless radial fading to eliminate hard border lines */}
-        <div 
-          className="absolute inset-0 -top-12 flex items-center justify-center pointer-events-auto z-0 opacity-85"
-          style={{
-            maskImage: 'radial-gradient(ellipse 65% 55% at 50% 45%, black 25%, transparent 85%)',
-            WebkitMaskImage: 'radial-gradient(ellipse 65% 55% at 50% 45%, black 25%, transparent 85%)'
-          }}
-        >
-          <DataPixelArc
-            background="#0B0E14"
-            baseColor="#27374D"
-            accentColor="#526D82"
-            highlight="#DDE6ED"
-            density={175}
-            dotSize={96}
-            speed={85}
-            pointerStrength={50}
-            arc={{ drop: 0, center: 50, thickness: 48, falloff: 580 }}
-            className="w-full h-full min-h-[580px]"
+        {/* Linear-style Ambient Glow & Engineering Dot Grid (Pure CSS - Zero WebGL / Zero GLSL) */}
+        <div className="absolute inset-0 -top-16 pointer-events-none z-0 overflow-hidden flex items-center justify-center">
+          {/* Subtle engineering dot matrix with soft radial mask */}
+          <div 
+            className="absolute inset-0 opacity-[0.22]"
+            style={{
+              backgroundImage: 'radial-gradient(circle, #9DB2BF 1px, transparent 1px)',
+              backgroundSize: '24px 24px',
+              maskImage: 'radial-gradient(ellipse 65% 55% at 50% 45%, black 20%, transparent 80%)',
+              WebkitMaskImage: 'radial-gradient(ellipse 65% 55% at 50% 45%, black 20%, transparent 80%)'
+            }}
           />
+
+          {/* Volumetric ambient light aura (Linear / Supabase style) */}
+          <div className="absolute top-[16%] w-[720px] h-[360px] bg-gradient-to-tr from-[#27374D]/45 via-[#526D82]/30 to-[#9DB2BF]/15 rounded-full blur-[120px] pointer-events-none transform -rotate-3" />
+          <div className="absolute top-[26%] w-[480px] h-[220px] bg-[#27374D]/35 rounded-full blur-[90px] pointer-events-none" />
         </div>
 
         {/* Hero Foreground Content */}
@@ -188,7 +255,7 @@ function LandingPage({ onStartChat }) {
           <ScrollReveal delay={0}>
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#121824]/90 border border-[#27374D] text-xs font-mono font-medium text-[#9DB2BF] mb-8 select-none backdrop-blur-md shadow-lg">
               <span className="text-[#9DB2BF]">⚡</span>
-              <span className="tracking-wide">Now reads 40+ file types</span>
+              <span className="tracking-wide">Native Multi-Format Document Ingestion</span>
             </div>
           </ScrollReveal>
           
@@ -213,13 +280,22 @@ function LandingPage({ onStartChat }) {
           
           <ScrollReveal delay={300}>
             <div className="flex flex-col items-center gap-3 mb-16">
-              <button 
-                onClick={() => onStartChat(ROUTES.CHAT)} 
-                className="bg-[#27374D] hover:bg-[#526D82] text-[#DDE6ED] border border-[#526D82]/80 hover:border-[#9DB2BF] px-10 py-4 rounded-full text-sm font-bold tracking-wide shadow-[0_0_35px_rgba(39,55,77,0.6)] hover:shadow-[0_0_45px_rgba(82,109,130,0.7)] active:scale-95 transition-all duration-300 cursor-pointer font-sans"
-              >
-                Get Started
-              </button>
-              <span className="text-[11px] text-[#526D82] font-mono tracking-widest uppercase">1 MIN SETUP • NO CARD REQUIRED</span>
+              {user ? (
+                <button 
+                  onClick={() => onStartChat(ROUTES.CHAT)} 
+                  className="bg-[#27374D] hover:bg-[#526D82] text-[#DDE6ED] border border-[#526D82]/80 hover:border-[#9DB2BF] px-10 py-4 rounded-full text-sm font-bold tracking-wide shadow-[0_0_35px_rgba(39,55,77,0.6)] hover:shadow-[0_0_45px_rgba(82,109,130,0.7)] active:scale-95 transition-all duration-300 cursor-pointer font-sans flex items-center gap-2"
+                >
+                  <span>Open General Chat</span>
+                  <span>→</span>
+                </button>
+              ) : (
+                <button 
+                  onClick={() => openAuthModal()} 
+                  className="bg-[#27374D] hover:bg-[#526D82] text-[#DDE6ED] border border-[#526D82]/80 hover:border-[#9DB2BF] px-10 py-4 rounded-full text-sm font-bold tracking-wide shadow-[0_0_35px_rgba(39,55,77,0.6)] hover:shadow-[0_0_45px_rgba(82,109,130,0.7)] active:scale-95 transition-all duration-300 cursor-pointer font-sans"
+                >
+                  Get Started
+                </button>
+              )}
             </div>
           </ScrollReveal>
 
@@ -403,9 +479,9 @@ function LandingPage({ onStartChat }) {
         <div className="grid md:grid-cols-4 gap-6">
           
           {/* Card A: Spaced Learning & Document Digest */}
-          <ScrollReveal id="notepad-card" delay={0} className="h-full">
+          <ScrollReveal id="learning-card" delay={0} className="h-full">
             <div 
-              onClick={() => onStartChat(ROUTES.LEARNING)}
+              onClick={() => handleLaunchWorkspace(ROUTES.LEARNING, 'Spaced Learning & Document Digest')}
               className="bg-[#121824]/60 border border-[#27374D] backdrop-blur-md hover:border-[#526D82] rounded-[24px] p-6 text-left shadow-lg hover:shadow-[0_0_30px_rgba(39,55,77,0.3)] hover:-translate-y-1.5 transition-all duration-300 cursor-pointer flex flex-col justify-between h-72 group"
             >
               <div>
@@ -422,7 +498,7 @@ function LandingPage({ onStartChat }) {
           {/* Card B: Contract Compliance & Risk Auditor */}
           <ScrollReveal id="auditor-card" delay={100} className="h-full">
             <div 
-              onClick={() => onStartChat(ROUTES.AUDITOR)}
+              onClick={() => handleLaunchWorkspace(ROUTES.AUDITOR, 'Contract Compliance & Risk Auditor')}
               className="bg-[#121824]/60 border border-[#27374D] backdrop-blur-md hover:border-[#526D82] rounded-[24px] p-6 text-left shadow-lg hover:shadow-[0_0_30px_rgba(39,55,77,0.3)] hover:-translate-y-1.5 transition-all duration-300 cursor-pointer flex flex-col justify-between h-72 group"
             >
               <div>
@@ -439,7 +515,7 @@ function LandingPage({ onStartChat }) {
           {/* Card C: Spreadsheet Analytics & Quantitative Sandbox */}
           <ScrollReveal id="sandbox-card" delay={200} className="h-full">
             <div 
-              onClick={() => onStartChat(ROUTES.ANALYTICS)}
+              onClick={() => handleLaunchWorkspace(ROUTES.ANALYTICS, 'Spreadsheet Analytics & Sandbox')}
               className="bg-[#121824]/60 border border-[#27374D] backdrop-blur-md hover:border-[#526D82] rounded-[24px] p-6 text-left shadow-lg hover:shadow-[0_0_30px_rgba(39,55,77,0.3)] hover:-translate-y-1.5 transition-all duration-300 cursor-pointer flex flex-col justify-between h-72 group"
             >
               <div>
@@ -454,9 +530,9 @@ function LandingPage({ onStartChat }) {
           </ScrollReveal>
 
           {/* Card D: CV Analyzer & Mock Interview Simulator */}
-          <ScrollReveal id="detective-card" delay={300} className="h-full">
+          <ScrollReveal id="simulator-card" delay={300} className="h-full">
             <div 
-              onClick={() => onStartChat(ROUTES.SIMULATOR)}
+              onClick={() => handleLaunchWorkspace(ROUTES.SIMULATOR, 'CV Analyzer & Mock Interview Simulator')}
               className="bg-[#121824]/60 border border-[#27374D] backdrop-blur-md hover:border-[#526D82] rounded-[24px] p-6 text-left shadow-lg hover:shadow-[0_0_30px_rgba(39,55,77,0.3)] hover:-translate-y-1.5 transition-all duration-300 cursor-pointer flex flex-col justify-between h-72 group"
             >
               <div>

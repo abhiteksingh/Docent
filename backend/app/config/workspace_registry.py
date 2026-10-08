@@ -1,5 +1,6 @@
 from pydantic import BaseModel
-from typing import Optional, Dict
+from typing import Optional, Dict, Union
+from backend.app.workspaces.types import WorkspaceType
 
 class IngestionConfig(BaseModel):
     parent_chunk_size: int
@@ -20,8 +21,9 @@ class WorkspaceConfig(BaseModel):
     ingestion: IngestionConfig
     retrieval: RetrievalConfig
 
-WORKSPACE_REGISTRY: Dict[str, WorkspaceConfig] = {
-    "general": WorkspaceConfig(
+# The exact 5 workspace configurations
+WORKSPACE_CONFIGS: Dict[str, WorkspaceConfig] = {
+    WorkspaceType.GENERAL_WORKSPACE.value: WorkspaceConfig(
         ingestion=IngestionConfig(
             parent_chunk_size=1200,
             parent_chunk_overlap=200,
@@ -37,23 +39,7 @@ WORKSPACE_REGISTRY: Dict[str, WorkspaceConfig] = {
             enable_overview_fallback=True
         )
     ),
-    "chat": WorkspaceConfig(
-        ingestion=IngestionConfig(
-            parent_chunk_size=1200,
-            parent_chunk_overlap=200,
-            child_chunk_size=300,
-            child_chunk_overlap=50
-        ),
-        retrieval=RetrievalConfig(
-            top_k=3,
-            retrieval_mode="HYBRID",
-            retrieval_granularity="PARENT",
-            rrf_k=60,
-            similarity_threshold=0.35,
-            enable_overview_fallback=True
-        )
-    ),
-    "contract-auditor": WorkspaceConfig(
+    WorkspaceType.CONTRACT_AUDITOR.value: WorkspaceConfig(
         ingestion=IngestionConfig(
             parent_chunk_size=1000,
             parent_chunk_overlap=150,
@@ -67,7 +53,7 @@ WORKSPACE_REGISTRY: Dict[str, WorkspaceConfig] = {
             rrf_k=60
         )
     ),
-    "spaced-learning": WorkspaceConfig(
+    WorkspaceType.SPACED_LEARNING.value: WorkspaceConfig(
         ingestion=IngestionConfig(
             parent_chunk_size=1500,
             parent_chunk_overlap=250,
@@ -81,7 +67,7 @@ WORKSPACE_REGISTRY: Dict[str, WorkspaceConfig] = {
             rrf_k=60
         )
     ),
-    "interview-simulator": WorkspaceConfig(
+    WorkspaceType.INTERVIEW_SIMULATOR.value: WorkspaceConfig(
         ingestion=IngestionConfig(
             parent_chunk_size=3000,
             parent_chunk_overlap=500,
@@ -95,21 +81,7 @@ WORKSPACE_REGISTRY: Dict[str, WorkspaceConfig] = {
             rrf_k=60
         )
     ),
-    "spreadsheet-analytics": WorkspaceConfig(
-        ingestion=IngestionConfig(
-            parent_chunk_size=1000,
-            parent_chunk_overlap=150,
-            child_chunk_size=300,
-            child_chunk_overlap=50
-        ),
-        retrieval=RetrievalConfig(
-            top_k=2,
-            retrieval_mode="HYBRID",
-            retrieval_granularity="CHUNK",
-            rrf_k=60
-        )
-    ),
-    "insight": WorkspaceConfig(
+    WorkspaceType.SPREADSHEET_ANALYTICS.value: WorkspaceConfig(
         ingestion=IngestionConfig(
             parent_chunk_size=1000,
             parent_chunk_overlap=150,
@@ -125,9 +97,13 @@ WORKSPACE_REGISTRY: Dict[str, WorkspaceConfig] = {
     )
 }
 
-def get_workspace_config(workspace_type: Optional[str]) -> WorkspaceConfig:
-    w_type = workspace_type.strip().lower() if workspace_type else "chat"
-    if w_type not in WORKSPACE_REGISTRY:
-        # Fallback to general baseline
-        return WORKSPACE_REGISTRY["chat"]
-    return WORKSPACE_REGISTRY[w_type]
+# Alias for backwards-compatibility
+WORKSPACE_REGISTRY = WORKSPACE_CONFIGS
+
+
+def get_workspace_config(workspace_type: Optional[Union[str, WorkspaceType]]) -> WorkspaceConfig:
+    if isinstance(workspace_type, WorkspaceType):
+        wt = workspace_type
+    else:
+        wt = WorkspaceType.from_str(workspace_type)
+    return WORKSPACE_CONFIGS[wt.value]

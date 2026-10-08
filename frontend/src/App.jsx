@@ -6,9 +6,14 @@ import ContractAuditorWorkspace from "./workspaces/contract-auditor/ContractAudi
 import SpacedLearningWorkspace from "./workspaces/spaced-learning/SpacedLearningWorkspace"
 import SpreadsheetAnalyticsWorkspace from "./workspaces/spreadsheet-analytics/SpreadsheetAnalyticsWorkspace"
 import InterviewSimulatorWorkspace from "./workspaces/interview-simulator/InterviewSimulatorWorkspace"
+import { GoogleOAuthProvider } from '@react-oauth/google'
 import LandingPage from "./components/LandingPage"
+import AuthModal from "./components/AuthModal"
+import { AuthProvider } from "./context/AuthContext"
 import { ROUTES } from "./routes"
-import API_BASE from "./api"
+import API_BASE, { authFetch } from "./api"
+
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
 function App() {
   const [messages, setMessages] = useState([])
@@ -38,7 +43,7 @@ function App() {
 
     const interval = setInterval(async () => {
       try {
-        const response = await fetch(`${API_BASE}/chats${queryParam}`)
+        const response = await authFetch(`${API_BASE}/chats${queryParam}`)
         if (response.ok) {
           const data = await response.json()
           setChats(data.chats)
@@ -63,62 +68,73 @@ function App() {
 
   const landing = <LandingPage onStartChat={(route) => navigateTo(route || ROUTES.CHAT)} />
 
-  return (
-    <Routes>
-      <Route path={ROUTES.LANDING.path} element={landing} />
-      <Route
-        path={ROUTES.CHAT.path}
-        element={
-          <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.CHAT.name}>
-            <div className="flex-1 min-w-0 h-screen">
-              <GeneralWorkspace {...workspaceProps} workspaceType={ROUTES.CHAT.name} />
+  const content = (
+    <AuthProvider>
+      <AuthModal />
+      <Routes>
+        <Route path={ROUTES.LANDING.path} element={landing} />
+        <Route
+          path={ROUTES.CHAT.path}
+          element={
+            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.CHAT.name}>
+              <div className="flex-1 min-w-0 h-screen">
+                <GeneralWorkspace {...workspaceProps} workspaceType={ROUTES.CHAT.name} />
+              </div>
             </div>
-          </div>
-        }
-      />
-      <Route
-        path={ROUTES.AUDITOR.path}
-        element={
-          <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.AUDITOR.name}>
-            <div className="flex-1 min-w-0 h-screen">
-              <ContractAuditorWorkspace {...workspaceProps} workspaceType={ROUTES.AUDITOR.name} />
+          }
+        />
+        <Route
+          path={ROUTES.AUDITOR.path}
+          element={
+            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.AUDITOR.name}>
+              <div className="flex-1 min-w-0 h-screen">
+                <ContractAuditorWorkspace {...workspaceProps} workspaceType={ROUTES.AUDITOR.name} />
+              </div>
             </div>
-          </div>
-        }
-      />
-      <Route
-        path={ROUTES.LEARNING.path}
-        element={
-          <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.LEARNING.name}>
-            <div className="flex-1 min-w-0 h-screen">
-              <SpacedLearningWorkspace {...workspaceProps} workspaceType={ROUTES.LEARNING.name} />
+          }
+        />
+        <Route
+          path={ROUTES.LEARNING.path}
+          element={
+            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.LEARNING.name}>
+              <div className="flex-1 min-w-0 h-screen">
+                <SpacedLearningWorkspace {...workspaceProps} workspaceType={ROUTES.LEARNING.name} />
+              </div>
             </div>
-          </div>
-        }
-      />
-      <Route
-        path={ROUTES.ANALYTICS.path}
-        element={
-          <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.ANALYTICS.name}>
-            <div className="flex-1 min-w-0 h-screen">
-              <SpreadsheetAnalyticsWorkspace {...workspaceProps} workspaceType={ROUTES.ANALYTICS.name} />
+          }
+        />
+        <Route
+          path={ROUTES.ANALYTICS.path}
+          element={
+            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.ANALYTICS.name}>
+              <div className="flex-1 min-w-0 h-screen">
+                <SpreadsheetAnalyticsWorkspace {...workspaceProps} workspaceType={ROUTES.ANALYTICS.name} />
+              </div>
             </div>
-          </div>
-        }
-      />
-      <Route
-        path={ROUTES.SIMULATOR.path}
-        element={
-          <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.SIMULATOR.name}>
-            <div className="flex-1 min-w-0 h-screen">
-              <InterviewSimulatorWorkspace {...workspaceProps} workspaceType={ROUTES.SIMULATOR.name} />
+          }
+        />
+        <Route
+          path={ROUTES.SIMULATOR.path}
+          element={
+            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.SIMULATOR.name}>
+              <div className="flex-1 min-w-0 h-screen">
+                <InterviewSimulatorWorkspace {...workspaceProps} workspaceType={ROUTES.SIMULATOR.name} />
+              </div>
             </div>
-          </div>
-        }
-      />
-      <Route path="*" element={landing} />
-    </Routes>
-  )
+          }
+        />
+        <Route path="*" element={landing} />
+      </Routes>
+    </AuthProvider>
+  );
+
+  return GOOGLE_CLIENT_ID ? (
+    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
+      {content}
+    </GoogleOAuthProvider>
+  ) : (
+    content
+  );
 }
 
 export default App;

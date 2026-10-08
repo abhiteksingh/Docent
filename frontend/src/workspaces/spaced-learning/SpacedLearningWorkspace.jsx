@@ -4,7 +4,8 @@ import UploadZone from '../../components/UploadZone';
 import MessageList from '../../components/MessageList';
 import SpacedLearningSideBar from './SpacedLearningSideBar';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE from '../../api';
+import API_BASE, { authFetch } from '../../api';
+import { streamChat } from '../../stream';
 
 function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
   const [question, setQuestion] = useState("");
@@ -117,7 +118,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
         formData.append("files", file);
       });
 
-      const response = await fetch(`${API_BASE}/upload?workspace_type=spaced-learning`, {
+      const response = await authFetch(`${API_BASE}/upload?workspace_type=spaced-learning`, {
         method: "POST",
         body: formData
       });
@@ -171,65 +172,96 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
     }));
   };
 
+  const executeStudyChat = async (questionToSend, pageFilter = null) => {
+    if (!questionToSend || chatLoading || isProcessing) return;
+    setChatLoading(true);
+
+    setMessages(prev => [
+      ...prev,
+      { role: "user", content: questionToSend },
+      { role: "assistant", content: "", citations: [] }
+    ]);
+
+    await streamChat({
+      chatId,
+      question: questionToSend,
+      page: pageFilter,
+      workspaceType: "study",
+      exam_date: examDate || null,
+      onToken: (token) => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              content: updated[lastIdx].content + token
+            };
+          }
+          return updated;
+        });
+      },
+      onCitations: (citations) => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              citations,
+              sources: citations.map(c => c.filename)
+            };
+          }
+          return updated;
+        });
+      },
+      onAnalysis: (data) => {
+        if (data.notes) {
+          setNotesContent(data.notes);
+        }
+        if (data.mastery_percentage !== undefined) {
+          setMasteryPercentage(data.mastery_percentage);
+        }
+        if (data.flashcards && data.flashcards.length > 0) {
+          setFlashcards(data.flashcards);
+        }
+        if (data.heatmap && data.heatmap.length > 0) {
+          setHeatmap(data.heatmap);
+        }
+
+        syncChatResults({
+          notes: data.notes,
+          mastery_percentage: data.mastery_percentage,
+          flashcards: data.flashcards,
+          heatmap: data.heatmap
+        });
+      },
+      onError: (err) => {
+        console.error("Study streaming error:", err);
+      },
+      onDone: () => {
+        setChatLoading(false);
+      }
+    });
+  };
+
   const handleChatSubmit = async (e) => {
     if (e) e.preventDefault();
     if (!question.trim() || chatLoading || isProcessing) return;
 
     const questionToSend = question.trim();
     setQuestion("");
-    setChatLoading(true);
-
     const pageFilter = contextChip ? contextChip.page : null;
     setContextChip(null);
 
-    try {
-      setMessages(prev => [...prev, { role: "user", content: questionToSend }]);
+    await executeStudyChat(questionToSend, pageFilter);
+  };
 
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: questionToSend,
-          page: pageFilter,
-          workspace_type: "study",
-          exam_date: examDate || null
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-
-      if (data.notes) {
-        setNotesContent(data.notes);
-      }
-      if (data.mastery_percentage !== undefined) {
-        setMasteryPercentage(data.mastery_percentage);
-      }
-      if (data.flashcards && data.flashcards.length > 0) {
-        setFlashcards(data.flashcards);
-      }
-      if (data.heatmap && data.heatmap.length > 0) {
-        setHeatmap(data.heatmap);
-      }
-
-      syncChatResults({
-        notes: data.notes,
-        mastery_percentage: data.mastery_percentage,
-        flashcards: data.flashcards,
-        heatmap: data.heatmap
-      });
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setChatLoading(false);
-    }
+  const handlePromptClick = async (promptText) => {
+    if (!promptText || chatLoading || isProcessing) return;
+    setQuestion("");
+    setContextChip(null);
+    await executeStudyChat(promptText);
   };
 
   const handleDragOver = (e) => {
@@ -257,7 +289,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
     }));
 
     try {
-      const response = await fetch(`${API_BASE}/chat`, {
+      const response = await authFetch(`${API_BASE}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -289,7 +321,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
     setExamDate(date);
     if (!chatId) return;
     try {
-      const response = await fetch(`${API_BASE}/chat`, {
+      const response = await authFetch(`${API_BASE}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -322,7 +354,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
     setRetrievalAnswers({});
 
     try {
-      const response = await fetch(`${API_BASE}/chat`, {
+      const response = await authFetch(`${API_BASE}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -406,15 +438,6 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
               <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full animate-pulse" />
             )}
           </button>
-          <div
-            className="p-2.5 text-zinc-300 cursor-not-allowed select-none group relative"
-            title="Concept Map (Coming soon)"
-          >
-            🌐
-            <span className="absolute left-full ml-2 top-1/2 -translate-y-1/2 bg-zinc-950 text-white text-[8px] rounded px-1.5 py-0.5 whitespace-nowrap opacity-0 group-hover:opacity-100 transition z-50">
-              Coming soon
-            </span>
-          </div>
         </div>
 
         {chatId && (
@@ -422,23 +445,33 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
             {/* Smooth Slide-out Drawer Panel next to chat */}
             <div 
               className={`border-r border-[#EBEAE5] bg-white flex flex-col overflow-hidden shrink-0 select-none text-left transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                activePanel ? "w-[360px] opacity-100 p-6" : "w-0 opacity-0 p-0 border-r-0 pointer-events-none"
+                activePanel ? "w-[420px] opacity-100 p-5" : "w-0 opacity-0 p-0 border-r-0 pointer-events-none"
               }`}
             >
-              <div className="w-[312px] flex-grow flex flex-col gap-4 overflow-hidden">
+              <div className="w-[380px] flex-grow flex flex-col gap-4 overflow-hidden">
                 {activePanel === "notepad" && (
                   <div className="flex-grow flex flex-col gap-4 overflow-y-auto pr-1 animate-fade-in" style={{ scrollbarWidth: 'thin' }}>
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between border-b border-[#EBEAE5] pb-3 shrink-0">
                       <h4 className="text-[10px] font-bold text-[#8E8D88] tracking-widest uppercase">Synthesis Board</h4>
-                      {notesContent && (
+                      <div className="flex items-center gap-3">
+                        {notesContent && (
+                          <button
+                            type="button"
+                            onClick={() => navigator.clipboard.writeText(notesContent)}
+                            className="text-[9px] text-[#4C8DFF] hover:underline font-bold cursor-pointer font-sans"
+                          >
+                            📋 Copy Notes
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => navigator.clipboard.writeText(notesContent)}
-                          className="text-[9px] text-[#4C8DFF] hover:underline font-bold cursor-pointer font-sans"
+                          onClick={() => setActivePanel(null)}
+                          className="text-zinc-400 hover:text-zinc-800 cursor-pointer text-xs transition select-none"
+                          title="Close panel"
                         >
-                          📋 Copy Notes
+                          ✕
                         </button>
-                      )}
+                      </div>
                     </div>
 
                     <div className="flex flex-col gap-1.5 font-sans">
@@ -474,10 +507,21 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
                 )}
                 {activePanel === "recall" && (
                   <div className="flex-grow flex flex-col gap-4 overflow-y-auto pr-1 animate-fade-in" style={{ scrollbarWidth: 'thin' }}>
+                    <div className="flex items-center justify-between border-b border-[#EBEAE5] pb-3 shrink-0">
+                      <h4 className="text-[10px] font-bold text-[#8E8D88] tracking-widest uppercase">Recall Stack</h4>
+                      <button
+                        type="button"
+                        onClick={() => setActivePanel(null)}
+                        className="text-zinc-400 hover:text-zinc-800 cursor-pointer text-xs transition select-none"
+                        title="Close panel"
+                      >
+                        ✕
+                      </button>
+                    </div>
                     
                     {/* Mastery progress embedded in Recall Stack Header */}
-                    <div className="bg-gradient-to-br from-[#4C8DFF]/10 via-white to-amber-500/5 border border-[#4C8DFF]/20 rounded-xl p-3.5 text-left font-sans shadow-sm select-none">
-                      <div className="flex items-center justify-between gap-3">
+                    <div className="bg-gradient-to-br from-[#4C8DFF]/8 via-white to-amber-500/5 border border-[#4C8DFF]/20 rounded-xl p-4 text-left font-sans shadow-xs select-none">
+                      <div className="flex items-center gap-3.5">
                         <div className="relative w-12 h-12 flex items-center justify-center shrink-0">
                           <svg height="48" width="48" className="rotate-[-90deg]">
                             <circle stroke="#E2E8F0" fill="transparent" strokeWidth="4" r="16" cx="24" cy="24" />
@@ -496,34 +540,27 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
                               cy="24"
                             />
                           </svg>
-                          <span className="absolute font-mono text-[9px] font-bold text-zinc-800">{masteryPercentage}%</span>
+                          <span className="absolute font-mono text-[10px] font-extrabold text-zinc-800">{masteryPercentage}%</span>
                         </div>
 
-                        <div className="flex-grow flex flex-col gap-0.5 min-w-0">
+                        <div className="flex-grow flex flex-col gap-1 min-w-0">
                           <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-bold text-zinc-900 tracking-tight">Mastery Progress</span>
-                            <span className="text-[8px] font-mono font-bold text-[#4C8DFF] bg-[#4C8DFF]/10 px-1.5 py-0.5 rounded">
-                              🔥 3-Day Streak
+                            <span className="text-xs font-bold text-zinc-900 tracking-tight">Mastery Progress</span>
+                            <span className={`text-[9px] font-mono font-semibold px-2 py-0.5 rounded-full border ${
+                              dueCardsCount > 0 
+                                ? "bg-amber-50 text-amber-700 border-amber-200" 
+                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            }`}>
+                              {dueCardsCount > 0 ? `${dueCardsCount} Due` : "Up to date ✓"}
                             </span>
                           </div>
-                          <p className="text-[9px] text-zinc-500 leading-tight">
-                            {dueCardsCount > 0 ? `${dueCardsCount} Card(s) Due in Queue` : "All Recall Items Up To Date ✓"}
+                          <p className="text-[10px] text-zinc-500 leading-snug">
+                            {dueCardsCount > 0 ? `${dueCardsCount} card(s) waiting in active recall queue` : "All review cards optimized for today"}
                           </p>
-                          <div className="w-full bg-zinc-100 h-1.5 rounded-full overflow-hidden mt-1">
-                            <div
-                              className="h-full transition-all duration-500 rounded-full"
-                              style={{
-                                width: `${masteryPercentage}%`,
-                                backgroundColor: masteryPercentage >= 70 ? "#3ECF8E" : masteryPercentage >= 40 ? "#FFC107" : "#FF4C4C"
-                              }}
-                            />
-                          </div>
                         </div>
                       </div>
                     </div>
 
-                    <h4 className="text-[10px] font-bold text-[#8E8D88] tracking-widest uppercase">Spaced Recall Queue</h4>
-                    
                     <div className="space-y-3">
                       {dueCardsCount === 0 && sessionStartMastery !== null ? (
                         (() => {
@@ -609,7 +646,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
                               </div>
 
                               {/* Active Recall Testing Buttons */}
-                              <div className="flex gap-1 pt-1 font-sans">
+                              <div className="grid grid-cols-4 gap-1.5 pt-1 font-sans">
                                 {["Again", "Hard", "Good", "Easy"].map((g) => (
                                   <button
                                     key={g}
@@ -618,13 +655,13 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
                                       e.stopPropagation();
                                       gradeFlashcard(f.id, g);
                                     }}
-                                    className={`flex-1 py-1 rounded text-[8px] font-bold border transition-colors cursor-pointer ${
+                                    className={`py-1.5 px-2 rounded-lg text-[9px] font-semibold border transition-all cursor-pointer text-center shadow-2xs active:scale-[0.98] ${
                                       f.grade === g 
-                                        ? g === "Again" ? "bg-red-500 text-white border-red-500" 
-                                          : g === "Hard" ? "bg-amber-500 text-white border-amber-500" 
-                                          : g === "Good" ? "bg-blue-500 text-white border-blue-500" 
-                                          : "bg-green-500 text-white border-green-500"
-                                        : "bg-white border-[#EBEAE5] text-zinc-600 hover:bg-zinc-50"
+                                        ? g === "Again" ? "bg-red-500 text-white border-red-500 shadow-xs" 
+                                          : g === "Hard" ? "bg-amber-500 text-white border-amber-500 shadow-xs" 
+                                          : g === "Good" ? "bg-blue-500 text-white border-blue-500 shadow-xs" 
+                                          : "bg-green-500 text-white border-green-500 shadow-xs"
+                                        : "bg-white border-[#EBEAE5] text-zinc-600 hover:bg-zinc-50 hover:border-zinc-300"
                                     }`}
                                   >
                                     {g}
@@ -676,21 +713,22 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
 
                 <div className="flex flex-col gap-2 shrink-0">
                   {/* Quick Socratic Study Chips */}
-                  <div className="flex flex-wrap gap-1.5 font-sans">
+                  <div className="flex flex-wrap items-center gap-1.5 select-none font-sans">
                     {[
-                      "🧪 Ask me a practice quiz question on this chapter",
-                      "💡 Explain this chapter's hardest concept with an intuitive analogy",
-                      "📐 Outline key mathematical formulas and proof steps",
-                      "🔗 How do these topics connect to real-world applications?"
-                    ].map((promptText, pIdx) => (
+                      { icon: "🧪", label: "Practice Quiz", text: "Ask me a practice quiz question on this chapter" },
+                      { icon: "💡", label: "Concept Analogy", text: "Explain this chapter's hardest concept with an intuitive analogy" },
+                      { icon: "📐", label: "Formulas & Proofs", text: "Outline key mathematical formulas and proof steps" },
+                      { icon: "🔗", label: "Real-World Applications", text: "How do these topics connect to real-world applications?" }
+                    ].map((action, pIdx) => (
                       <button
                         key={pIdx}
                         type="button"
-                        onClick={() => setQuestion(promptText)}
+                        onClick={() => handlePromptClick(action.text)}
                         disabled={chatLoading || isProcessing}
-                        className="text-[9px] bg-white border border-[#EBEAE5] hover:border-[#4C8DFF]/40 text-zinc-600 hover:text-[#4C8DFF] px-2.5 py-1 rounded-full cursor-pointer transition shadow-2xs font-medium"
+                        className="text-[9px] bg-white border border-[#EBEAE5] hover:border-[#4C8DFF]/40 text-zinc-600 hover:text-[#4C8DFF] px-2.5 py-1 rounded-full cursor-pointer transition shadow-2xs font-medium flex items-center gap-1.5 disabled:opacity-50 select-none"
                       >
-                        {promptText}
+                        <span>{action.icon}</span>
+                        <span>{action.label}</span>
                       </button>
                     ))}
                   </div>

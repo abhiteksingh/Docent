@@ -18,20 +18,20 @@ else:
     load_dotenv()
 
 
-_DB_PATH = (_BACKEND_DIR / "chat.db").resolve().as_posix()
-
 class Settings(BaseSettings):
     groq_api_key: str
     pinecone_api_key: str
     pinecone_index_name: str = "pdf-chatbot"
-    database_url: str = f"sqlite+aiosqlite:///{_DB_PATH}"
+    database_url: str = "sqlite+aiosqlite:///:memory:"
     llm_model: str = "openai/gpt-oss-120b"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     parent_chunk_size: int = 1200
     parent_chunk_overlap: int = 200
     child_chunk_size: int = 300
     child_chunk_overlap: int = 50
-    cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:8000"
+    cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
+    supabase_url: str = "https://scdjadzpripubvwjhobg.supabase.co"
+    supabase_jwt_secret: str = ""
 
     model_config = SettingsConfigDict(
         extra="ignore"
@@ -40,5 +40,19 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> List[str]:
         return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
+
+    @property
+    def async_database_url(self) -> str:
+        url = self.database_url.strip()
+        if url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+        elif url.startswith("postgresql://") and not url.startswith("postgresql+asyncpg://"):
+            url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        # Strip sslmode from query parameters as asyncpg expects connect_args={"ssl": ...}
+        if "?" in url:
+            base, query = url.split("?", 1)
+            params = [p for p in query.split("&") if not p.lower().startswith("sslmode=")]
+            url = base + (("?" + "&".join(params)) if params else "")
+        return url
 
 settings = Settings()

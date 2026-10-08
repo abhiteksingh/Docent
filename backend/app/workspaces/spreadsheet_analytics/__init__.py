@@ -153,6 +153,15 @@ class SpreadsheetAnalyticsWorkspace(BaseWorkspace):
 
         return None
 
+    def build_chat_prompt(self, state: Dict[str, Any], history_text: str) -> tuple[str, float, int]:
+        prompt = PromptTemplate(template=SANDBOX_PROMPT, input_variables=["context", "question", "history"])
+        formatted_prompt = prompt.format(
+            context=state["context"],
+            question=state["question"],
+            history=history_text
+        )
+        return formatted_prompt, 0.1, 2048
+
     async def execute_chat(
         self,
         state: Dict[str, Any],
@@ -160,18 +169,13 @@ class SpreadsheetAnalyticsWorkspace(BaseWorkspace):
     ) -> Dict[str, Any]:
         """Executes quantitative data scientist agent persona with native tool support."""
         llm = state["llm_service"]
-        prompt = PromptTemplate(template=SANDBOX_PROMPT, input_variables=["context", "question", "history"])
-        formatted_prompt = prompt.format(
-            context=state["context"],
-            question=state["question"],
-            history=history_text
-        )
+        formatted_prompt, temperature, max_tokens = self.build_chat_prompt(state, history_text)
 
         raw_response = await llm.groq_client.chat.completions.create(
             model=llm.model_name,
             messages=[{"role": "user", "content": formatted_prompt}],
-            temperature=0.1,
-            max_tokens=2048,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
 
         choice = raw_response.choices[0]

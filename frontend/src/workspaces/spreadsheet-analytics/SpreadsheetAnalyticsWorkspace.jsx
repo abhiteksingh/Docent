@@ -2,11 +2,10 @@ import { useState, useEffect, useRef } from 'react';
 import { useDropzone } from 'react-dropzone';
 import UploadZone from '../../components/UploadZone';
 import MessageList from '../../components/MessageList';
-import ConceptGraph3D from '../../components/ConceptGraph3D';
 import SpreadsheetAnalyticsSideBar from './SpreadsheetAnalyticsSideBar';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE from '../../api';
-import InfoTooltip from '../../components/InfoTooltip';
+import API_BASE, { authFetch } from '../../api';
+import { streamChat } from '../../stream';
 
 function SpreadsheetAnalyticsWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
   const [question, setQuestion] = useState("");
@@ -241,7 +240,7 @@ function SpreadsheetAnalyticsWorkspace({ chatId, setChatId, messages, setMessage
         formData.append("files", file);
       });
 
-      const response = await fetch(`${API_BASE}/upload?workspace_type=spreadsheet-analytics`, {
+      const response = await authFetch(`${API_BASE}/upload?workspace_type=spreadsheet-analytics`, {
         method: "POST",
         body: formData
       });
@@ -274,95 +273,83 @@ function SpreadsheetAnalyticsWorkspace({ chatId, setChatId, messages, setMessage
     }
   });
 
+  const executeSpreadsheetChat = async (questionToSend, pageFilter = null) => {
+    if (!questionToSend || chatLoading || isProcessing) return;
+    setChatLoading(true);
+
+    setMessages(prev => [
+      ...prev,
+      { role: "user", content: questionToSend },
+      { role: "assistant", content: "", citations: [] }
+    ]);
+
+    await streamChat({
+      chatId,
+      question: questionToSend,
+      page: pageFilter,
+      workspaceType: "spreadsheet-analytics",
+      onToken: (token) => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              content: updated[lastIdx].content + token
+            };
+          }
+          return updated;
+        });
+      },
+      onCitations: (citations) => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              citations,
+              sources: citations.map(c => c.filename)
+            };
+          }
+          return updated;
+        });
+      },
+      onAnalysis: (data) => {
+        if (data.variables && data.variables.length > 0) setVariables(data.variables);
+        if (data.outliers) setOutliers(data.outliers);
+        if (data.forecast) setForecast(data.forecast);
+        if (data.tornado_chart) setTornadoChart(data.tornado_chart);
+        if (data.outcome_metric !== undefined) setOutcomeMetric(data.outcome_metric);
+        if (data.monte_carlo_distribution) setMonteCarloDistribution(data.monte_carlo_distribution);
+        if (data.assumption_log) setAssumptionLog(data.assumption_log);
+      },
+      onError: (err) => {
+        console.error("Spreadsheet analytics streaming error:", err);
+      },
+      onDone: () => {
+        setChatLoading(false);
+      }
+    });
+  };
+
   const handleChatSubmit = async (e) => {
     if (e) e.preventDefault();
     if (!question.trim() || chatLoading || isProcessing) return;
 
     const questionToSend = question.trim();
     setQuestion("");
-    setChatLoading(true);
-
     const pageFilter = contextChip ? contextChip.page : null;
     setContextChip(null);
 
-    try {
-      setMessages(prev => [...prev, { role: "user", content: questionToSend }]);
-
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: questionToSend,
-          page: pageFilter,
-          workspace_type: "spreadsheet-analytics"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-
-      if (data.variables && data.variables.length > 0) setVariables(data.variables);
-      if (data.outliers) setOutliers(data.outliers);
-      if (data.forecast) setForecast(data.forecast);
-      if (data.tornado_chart) setTornadoChart(data.tornado_chart);
-      if (data.outcome_metric !== undefined) setOutcomeMetric(data.outcome_metric);
-      if (data.monte_carlo_distribution) setMonteCarloDistribution(data.monte_carlo_distribution);
-      if (data.assumption_log) setAssumptionLog(data.assumption_log);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setChatLoading(false);
-    }
+    await executeSpreadsheetChat(questionToSend, pageFilter);
   };
 
   const handlePromptClick = async (promptText) => {
     if (!promptText || chatLoading || isProcessing) return;
     setQuestion("");
-    setChatLoading(true);
     setContextChip(null);
-
-    try {
-      setMessages(prev => [...prev, { role: "user", content: promptText }]);
-
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: promptText,
-          page: null,
-          workspace_type: "spreadsheet-analytics"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-
-      if (data.variables && data.variables.length > 0) setVariables(data.variables);
-      if (data.outliers) setOutliers(data.outliers);
-      if (data.forecast) setForecast(data.forecast);
-      if (data.tornado_chart) setTornadoChart(data.tornado_chart);
-      if (data.outcome_metric !== undefined) setOutcomeMetric(data.outcome_metric);
-      if (data.monte_carlo_distribution) setMonteCarloDistribution(data.monte_carlo_distribution);
-      if (data.assumption_log) setAssumptionLog(data.assumption_log);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setChatLoading(false);
-    }
+    await executeSpreadsheetChat(promptText);
   };
 
   const handleDragOver = (e) => {
@@ -495,7 +482,6 @@ function SpreadsheetAnalyticsWorkspace({ chatId, setChatId, messages, setMessage
                   <div className="flex items-center justify-between border-b border-[#2A2A2A] pb-3 shrink-0">
                     <span className="font-bold text-[#3ECF8E] tracking-widest text-[9px] uppercase flex items-center gap-1">
                       <span>SIMULATION CANVAS</span>
-                      <InfoTooltip text="Interactive graphical simulation canvas with Manual Waveform, Linear Trend Forecast, and Monte Carlo Distribution modes." />
                     </span>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs font-sans">✕</button>
                   </div>
@@ -543,7 +529,6 @@ function SpreadsheetAnalyticsWorkspace({ chatId, setChatId, messages, setMessage
                   <div className="flex items-center justify-between border-b border-[#2A2A2A] pb-3 shrink-0">
                     <span className="font-bold text-[#3ECF8E] tracking-widest text-[9px] uppercase flex items-center gap-1">
                       <span>SENSITIVITY ANALYSIS (TORNADO)</span>
-                      <InfoTooltip text="Measures the direct swing impact on final outcomes by scaling each variable from its min to max bounds independently (holding others constant)." />
                     </span>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs font-sans">✕</button>
                   </div>
@@ -581,7 +566,6 @@ function SpreadsheetAnalyticsWorkspace({ chatId, setChatId, messages, setMessage
                   <div className="flex items-center justify-between border-b border-[#2A2A2A] pb-3 shrink-0">
                     <span className="font-bold text-[#3ECF8E] tracking-widest text-[9px] uppercase flex items-center gap-1">
                       <span>SCENARIO MANAGER</span>
-                      <InfoTooltip text="Save and compare different slider parameter snapshots to calculate delta changes." />
                     </span>
                     <div className="flex items-center gap-2">
                       <button 
@@ -623,7 +607,6 @@ function SpreadsheetAnalyticsWorkspace({ chatId, setChatId, messages, setMessage
                   <div className="flex items-center justify-between border-b border-[#2A2A2A] pb-3 shrink-0">
                     <span className="font-bold text-[#3ECF8E] tracking-widest text-[9px] uppercase flex items-center gap-1">
                       <span>ASSUMPTION LOG & FORMULAS</span>
-                      <InfoTooltip text="Chronological event log of slider tweaks and mathematical formula definitions." />
                     </span>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs font-sans">✕</button>
                   </div>

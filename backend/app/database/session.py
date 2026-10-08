@@ -1,13 +1,26 @@
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
-from sqlalchemy import text
 from backend.app.config.settings import settings
 from backend.app.database.base_model import Base
 import logging
 
 logger = logging.getLogger(__name__)
 
+db_url = settings.async_database_url
+is_postgres = "postgresql" in db_url
+
+engine_kwargs = {
+    "future": True,
+    "echo": False,
+    "pool_pre_ping": True,
+}
+
+if is_postgres:
+    engine_kwargs["connect_args"] = {"ssl": "require"}
+    engine_kwargs["pool_size"] = 5
+    engine_kwargs["max_overflow"] = 2
+
 # Create the async engine
-engine = create_async_engine(settings.database_url, future=True, echo=False)
+engine = create_async_engine(db_url, **engine_kwargs)
 
 # Session factory for generating async sessions
 async_session = async_sessionmaker(
@@ -17,45 +30,22 @@ async_session = async_sessionmaker(
 )
 
 async def init_db() -> None:
-    """Creates the database schema if tables do not exist, and handles schema migrations."""
+    """Creates the database schema if tables do not exist."""
     # Import models here to register them with metadata
     from backend.app.models.chat_model import Chat
     from backend.app.models.message_model import Message
     
     try:
         async with engine.begin() as conn:
-            # 1. Create tables if they do not exist
             await conn.run_sync(Base.metadata.create_all)
-            
-            # 2. Check and migrate schemas
-            def _check_and_migrate_schema(connection):
-                from sqlalchemy import inspect
-                inspector = inspect(connection)
-                columns = [col["name"] for col in inspector.get_columns("chats")]
-                if "status" not in columns:
-                    logger.info("Database migration: Adding 'status' column to 'chats' table...")
-                    connection.execute(text("ALTER TABLE chats ADD COLUMN status VARCHAR DEFAULT 'completed'"))
-                if "raw_text" not in columns:
-                    logger.info("Database migration: Adding 'raw_text' column to 'chats' table...")
-                    connection.execute(text("ALTER TABLE chats ADD COLUMN raw_text VARCHAR"))
-                if "chunks_json" not in columns:
-                    logger.info("Database migration: Adding 'chunks_json' column to 'chats' table...")
-                    connection.execute(text("ALTER TABLE chats ADD COLUMN chunks_json VARCHAR"))
-                if "workspace_type" not in columns:
-                    logger.info("Database migration: Adding 'workspace_type' column to 'chats' table...")
-                    connection.execute(text("ALTER TABLE chats ADD COLUMN workspace_type VARCHAR DEFAULT 'chat'"))
-                if "analysis_results_json" not in columns:
-                    logger.info("Database migration: Adding 'analysis_results_json' column to 'chats' table...")
-                    connection.execute(text("ALTER TABLE chats ADD COLUMN analysis_results_json VARCHAR"))
-                
-                msg_columns = [col["name"] for col in inspector.get_columns("messages")]
-                if "citations_json" not in msg_columns:
-                    logger.info("Database migration: Adding 'citations_json' column to 'messages' table...")
-                    connection.execute(text("ALTER TABLE messages ADD COLUMN citations_json VARCHAR"))
-                    
-            await conn.run_sync(_check_and_migrate_schema)
-            
-        logger.info("Database schema initialized successfully.")
+            if is_postgres:
+                from sqlalchemy import text
+                await conn.execute(text("ALTER TABLE chats ADD COLUMN IF NOT EXISTS user_id VARCHAR(64);"))
+                await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chats_user_id ON chats (user_id);"))
+                # Enable RLS on public tables to satisfy Supabase security policies
+                await conn.execute(text("ALTER TABLE chats ENABLE ROW LEVEL SECURITY;"))
+                await conn.execute(text("ALTER TABLE messages ENABLE ROW LEVEL SECURITY;"))
+        logger.info(f"Database schema initialized successfully via {'PostgreSQL (Supabase)' if is_postgres else 'SQLite'}.")
     except Exception as e:
         logger.critical(f"Failed to initialize database: {e}")
         raise e

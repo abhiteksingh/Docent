@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.config.settings import settings
 from backend.app.database.session import init_db
-from backend.app.controllers import upload_controller, chat_controller, concept_controller
+from backend.app.controllers import upload_controller, chat_controller
 
 # Configure structured logging
 logging.basicConfig(
@@ -35,4 +35,3 @@ app.add_middleware(
 # Register controllers/routers
 app.include_router(upload_controller.router, tags=["upload"])
 app.include_router(chat_controller.router, tags=["chat"])
-app.include_router(concept_controller.router, tags=["concept"])

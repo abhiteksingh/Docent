@@ -8,11 +8,11 @@ langchain
 langchain-community
 langchain-core
 langchain-text-splitters
-langchain-huggingface
+fastembed
+opencv-python-headless
 langchain-groq
 langgraph
 litellm
-sentence-transformers
 python-dotenv
 sqlalchemy[asyncio]
 asyncpg
@@ -21,3 +21,4 @@ pinecone-client
 langchain-pinecone
 pydantic-settings
 greenlet
+pyjwt[crypto]

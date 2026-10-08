@@ -14,5 +14,6 @@ class Message(Base):
     content: Mapped[str] = mapped_column(String, nullable=False)
     token_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     citations_json: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="complete", server_default="complete", nullable=False)
 
     chat: Mapped["Chat"] = relationship("Chat", back_populates="messages")

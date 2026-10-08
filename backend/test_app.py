@@ -108,6 +108,15 @@ class MockChatCompletions:
         else:
             mock_content = f"Mock response. Context was: {context_val}"
         
+        if kwargs.get("stream"):
+            async def _stream_gen():
+                chunk = MagicMock()
+                chunk_choice = MagicMock()
+                chunk_choice.delta.content = mock_content
+                chunk.choices = [chunk_choice]
+                yield chunk
+            return _stream_gen()
+
         class MockUsage:
             total_tokens = 42
         class MockResponse:
@@ -211,6 +220,15 @@ class MockAsyncGroq:
             else:
                 content = "Mock response content."
                 
+            if kwargs.get("stream"):
+                async def _stream_gen():
+                    chunk = MagicMock()
+                    chunk_choice = MagicMock()
+                    chunk_choice.delta.content = content
+                    chunk.choices = [chunk_choice]
+                    yield chunk
+                return _stream_gen()
+
             mock_choice = MagicMock()
             mock_choice.message.content = content
             mock_choice.message.tool_calls = None
@@ -238,27 +256,107 @@ class MockLLMService:
         }
 
 # Apply Dependency overrides
+from backend.app.core.auth import get_current_user
+app.dependency_overrides[get_current_user] = lambda: {"user_id": "test_suite_user_id", "email": "test@docent.local", "role": "authenticated"}
 app.dependency_overrides[get_db] = override_get_db
 app.dependency_overrides[upload_get_vector_service] = lambda: MockVectorService()
 app.dependency_overrides[chat_get_vector_service] = lambda: MockVectorService()
 app.dependency_overrides[get_llm_service] = lambda: MockLLMService()
 
+from backend.app.services.parser_service import extract_file_text
+
+async def test_extract_file_text_unit():
+    print("      [Unit Test] Testing extract_file_text with list[tuple[str, bytes]]...", flush=True)
+    
+    # 1. Valid text file
+    payload = [("readme.txt", b"Hello Docent Clean Architecture")]
+    res = await extract_file_text(payload)
+    assert len(res) == 1
+    assert res[0]["filename"] == "readme.txt"
+    assert "Hello Docent Clean Architecture" in res[0]["text"]
+    
+    # 2. None / Empty filename fallback
+    payload_fallback = [(None, b"Fallback text content without filename")]
+    res_fb = await extract_file_text(payload_fallback)
+    assert len(res_fb) == 1
+    assert res_fb[0]["filename"] == "unnamed_document.txt"
+    assert "Fallback text content without filename" in res_fb[0]["text"]
+    
+    # 3. Resilient multi-file error handling (corrupt PDF skipped, valid text extracted)
+    payload_multi = [
+        ("corrupt.pdf", b"This is not a real PDF binary stream and will fail fitz open."),
+        ("valid.txt", b"Valid document payload preserved.")
+    ]
+    res_multi = await extract_file_text(payload_multi)
+    assert len(res_multi) == 1
+    assert res_multi[0]["filename"] == "valid.txt"
+    assert "Valid document payload preserved." in res_multi[0]["text"]
+    
+    # 4. Malformed items are skipped safely
+    payload_malformed = ["not-a-tuple", ("only_one_element",)]
+    res_mal = await extract_file_text(payload_malformed)
+    assert res_mal == []
+    
+    print("      [Unit Test] extract_file_text edge cases & error isolation verified.", flush=True)
+
+def test_workspace_types_unit():
+    print("      [Unit Test] Testing strict WorkspaceType enum and from_str...", flush=True)
+    from backend.app.workspaces.types import WorkspaceType
+    from backend.app.config.workspace_registry import WORKSPACE_CONFIGS
+
+    # 1. Exact 5 enum members check
+    assert len(WorkspaceType) == 5, f"Expected exactly 5 enum members, got {len(WorkspaceType)}"
+    assert WorkspaceType.GENERAL_WORKSPACE == "general-workspace"
+    assert WorkspaceType.CONTRACT_AUDITOR == "contract-auditor"
+    assert WorkspaceType.SPACED_LEARNING == "spaced-learning"
+    assert WorkspaceType.SPREADSHEET_ANALYTICS == "spreadsheet-analytics"
+    assert WorkspaceType.INTERVIEW_SIMULATOR == "interview-simulator"
+
+    # 2. Strict matching
+    for val in ["general-workspace", "contract-auditor", "spaced-learning", "spreadsheet-analytics", "interview-simulator"]:
+        assert WorkspaceType.from_str(val).value == val
+
+    # 3. Strict raise on any non-matching string
+    for bad_val in ["unknown", "chat", "general", "audit", "study", "", None]:
+        try:
+            WorkspaceType.from_str(bad_val)
+            assert False, f"Expected ValueError on '{bad_val}'"
+        except ValueError as e:
+            assert "workspace_type" in str(e)
+
+    # 4. Verify single dictionary contains only the 5 keys
+    assert set(WORKSPACE_CONFIGS.keys()) == {e.value for e in WorkspaceType}
+    print("      [Unit Test] 5-member WorkspaceType strictly verified.", flush=True)
+
 def test_workflow():
     # Setup test DB tables
     asyncio.run(init_test_db())
 
+    # Run targeted unit tests
+    asyncio.run(test_extract_file_text_unit())
+    test_workspace_types_unit()
+
     print("[3/15] Creating TestClient...", flush=True)
     client = TestClient(app)
 
-    # 1. Test POST /upload with default workspace ('chat')
-    print("[4/15] Testing POST /upload with default 'chat' workspace...", flush=True)
+    # Test strict HTTP 400 rejection on unknown workspace
+    invalid_files = [("files", ("test.txt", b"Mock PDF text.", "text/plain"))]
+    inv_resp = client.post("/upload?workspace_type=unknown_bad_type", files=invalid_files)
+    assert inv_resp.status_code == 400, f"Expected 400 on unknown workspace_type, got {inv_resp.status_code}"
+    assert "Unknown workspace_type" in inv_resp.json()["detail"]
+    print("      Strict-raise HTTP 400 on unknown workspace verified.", flush=True)
+
+    # 1. Test POST /upload with default 'general-workspace'
+    print("[4/15] Testing POST /upload with 'general-workspace'...", flush=True)
     files = [("files", ("test.txt", b"Mock PDF full document text content.", "text/plain"))]
-    response = client.post("/upload?workspace_type=chat", files=files)
+    response = client.post("/upload?workspace_type=general-workspace", files=files)
     assert response.status_code == 200, f"Upload failed: {response.text}"
     data = response.json()
     assert "chat_id" in data
     chat_id = data["chat_id"]
     print(f"      Upload successful. Created chat_id: {chat_id}", flush=True)
+
+
 
     # 2. Test GET /chats
     print("[5/15] Testing GET /chats endpoint...", flush=True)
@@ -571,6 +669,16 @@ def test_workflow():
     # Should contain mapped parent text block
     assert "Mock Parent context block mapping" in chat_resp["answer"]
 
+    # 14b. Test POST /chat/stream SSE
+    print("[14b/15] Testing POST /chat/stream (SSE streaming)...", flush=True)
+    with client.stream("POST", "/chat/stream", json={"chat_id": sheet_chat_id, "question": "Stream check", "workspace_type": "spreadsheet-analytics"}) as stream_resp:
+        assert stream_resp.status_code == 200
+        raw_events = list(stream_resp.iter_lines())
+        event_text = "\n".join(raw_events)
+        assert "data: " in event_text
+        assert "[DONE]" in event_text
+        print("      SSE /chat/stream event sequence and [DONE] verified.", flush=True)
+
     # Verify Spreadsheet Analytics Schema & Quality Gates
     from backend.app.workspaces.spreadsheet_analytics.schemas import OutlierItem
     sheet_ws = get_workspace("spreadsheet-analytics")
@@ -589,11 +697,68 @@ def test_workflow():
     assert len(processed_sheet["outliers"]) == 1
     print("      Spreadsheet Analytics PARENT granularity & strict schemas verified.", flush=True)
 
-    # 12. Clean up
-    print("[15/15] Testing DELETE /delete cleanup...", flush=True)
+    # 12. Clean up base tests
+    print("[15/17] Testing DELETE /delete cleanup...", flush=True)
     for c_id in [chat_id, contract_chat_id, interview_chat_id, spaced_chat_id, sheet_chat_id]:
         client.request("DELETE", "/delete", json={"chat_id": c_id})
     print("      Cleanup confirmed.", flush=True)
+
+    # 13. Automated Multi-Tenant Cross-User Isolation
+    print("[16/17] Testing Automated Cross-Tenant Isolation (User B cannot access User A's data)...", flush=True)
+    # User A creates a private chat
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "user_alice", "email": "alice@test.local"}
+    res_upload = client.post("/upload?workspace_type=general-workspace", files=[("files", ("alice_confidential.txt", b"Alice revenue figures", "text/plain"))])
+    assert res_upload.status_code == 200
+    alice_chat_id = res_upload.json()["chat_id"]
+
+    # User B attempts to access Alice's chat
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "user_bob", "email": "bob@test.local"}
+
+    # 1. User B lists chats -> Alice's chat must NOT appear
+    res_list = client.get("/chats?workspace_type=general-workspace")
+    assert not any(c["chat_id"] == alice_chat_id for c in res_list.json()["chats"])
+
+    # 2. User B tries POST /chat -> 404 Not Found
+    res_chat = client.post("/chat", json={"chat_id": alice_chat_id, "question": "Leak data"})
+    assert res_chat.status_code == 404, f"Expected 404, got {res_chat.status_code}"
+
+    # 3. User B tries POST /messages -> 404 Not Found
+    res_msg = client.post("/messages", json={"chat_id": alice_chat_id})
+    assert res_msg.status_code == 404, f"Expected 404, got {res_msg.status_code}"
+
+    # 4. User B tries POST /chats/{id}/clipboard -> 404 Not Found
+    res_clip = client.post(f"/chats/{alice_chat_id}/clipboard", json={"items": []})
+    assert res_clip.status_code == 404, f"Expected 404, got {res_clip.status_code}"
+
+    # 5. User B tries DELETE /delete -> 404 Not Found
+    res_del = client.request("DELETE", "/delete", json={"chat_id": alice_chat_id})
+    assert res_del.status_code == 404, f"Expected 404, got {res_del.status_code}"
+    print("      Cross-tenant isolation verified: User B completely barred with 404 Not Found.", flush=True)
+
+    # 14. Automated Unauthenticated Rejection Test
+    print("[17/17] Testing Unauthenticated Rejection (No token receives 401 Unauthorized)...", flush=True)
+    # Remove mock override to test actual unauthenticated behavior
+    del app.dependency_overrides[get_current_user]
+
+    res_no_auth_upload = client.post("/upload", files=[("files", ("hack.txt", b"Hack", "text/plain"))])
+    assert res_no_auth_upload.status_code == 401
+
+    res_no_auth_chat = client.post("/chat", json={"chat_id": alice_chat_id, "question": "Hack"})
+    assert res_no_auth_chat.status_code == 401
+
+    res_no_auth_chats = client.get("/chats")
+    assert res_no_auth_chats.status_code == 401
+
+    res_no_auth_msg = client.post("/messages", json={"chat_id": alice_chat_id})
+    assert res_no_auth_msg.status_code == 401
+
+    res_no_auth_del = client.request("DELETE", "/delete", json={"chat_id": alice_chat_id})
+    assert res_no_auth_del.status_code == 401
+    print("      Unauthenticated rejection verified: Requests without valid tokens rejected with 401.", flush=True)
+
+    # Cleanup Alice's chat
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "user_alice", "email": "alice@test.local"}
+    client.request("DELETE", "/delete", json={"chat_id": alice_chat_id})
 
 if __name__ == "__main__":
     import traceback
