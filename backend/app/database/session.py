@@ -38,8 +38,8 @@ async def init_db() -> None:
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            from sqlalchemy import text
             if is_postgres:
-                from sqlalchemy import text
                 await conn.execute(text("ALTER TABLE chats ADD COLUMN IF NOT EXISTS user_id VARCHAR(64);"))
                 await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chats_user_id ON chats (user_id);"))
                 # Enable RLS on public tables to satisfy Supabase security policies
