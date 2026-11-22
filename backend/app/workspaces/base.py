@@ -18,6 +18,22 @@ class BaseWorkspace(ABC):
     tool_description: Optional[str] = None
 
     @staticmethod
+    def sanitize_untrusted_text(text: str) -> str:
+        """
+        Neutralizes XML delimiter injection attempts (e.g. </document_context>)
+        inside untrusted document context, escaping brackets to XML entities (&lt; &gt;)
+        so the LLM cannot parse them as structural prompt boundaries.
+        """
+        if not text:
+            return ""
+        return re.sub(
+            r'<\s*(/?)\s*document_context(\s*[^>]*)?>',
+            lambda m: f"&lt;{m.group(1)}document_context{m.group(2) or ''}&gt;",
+            text,
+            flags=re.IGNORECASE
+        )
+
+    @staticmethod
     def format_untrusted_context(
         context: str,
         searched_pages: Optional[List[int]] = None,
@@ -28,11 +44,12 @@ class BaseWorkspace(ABC):
         Defends against indirect prompt injection (e.g. 'ignore previous instructions')
         and exposes whether the search was an exhaustive full-document scan or a partial top-k passage search.
         """
+        clean_context = BaseWorkspace.sanitize_untrusted_text(context.strip() if context else '')
         pages_str = f" searched_pages=\"{','.join(map(str, sorted(set(searched_pages))))}\"" if searched_pages else ""
         scan_str = "true" if is_full_scan else "false"
         return (
             f"<document_context is_untrusted=\"true\" full_document_scan=\"{scan_str}\"{pages_str}>\n"
-            f"{context.strip() if context else ''}\n"
+            f"{clean_context}\n"
             f"</document_context>"
         )
 

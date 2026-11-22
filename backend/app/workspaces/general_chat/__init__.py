@@ -61,8 +61,10 @@ class GeneralChatWorkspace(BaseWorkspace):
                         snippet_clean = " ".join(snippet.split())[:350]
                         overview_text += f" - Page {p['page']}: {snippet_clean}\n"
 
+            clean_overview = self.sanitize_untrusted_text(overview_text)
+
             # 1. Generate outline
-            outline_formatted = OUTLINE_PROMPT.format(overview_text=overview_text)
+            outline_formatted = OUTLINE_PROMPT.format(overview_text=clean_overview)
             raw_outline = await groq_client.chat.completions.create(
                 model=settings.llm_model,
                 messages=[{"role": "user", "content": outline_formatted}],
@@ -71,7 +73,7 @@ class GeneralChatWorkspace(BaseWorkspace):
             outline_text = raw_outline.choices[0].message.content.strip()
 
             # 2. Extract entities
-            entity_formatted = ENTITY_PROMPT.format(overview_text=overview_text)
+            entity_formatted = ENTITY_PROMPT.format(overview_text=clean_overview)
             raw_entity = await groq_client.chat.completions.create(
                 model=settings.llm_model,
                 messages=[{"role": "user", "content": entity_formatted}],

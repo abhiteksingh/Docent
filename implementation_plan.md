@@ -6,26 +6,31 @@
 - Status: Fixed & committed (`073f5ca`).
 - Verified: `bg_process_pdf` creates its own independent async session context.
 
-### Item 2: SEC-01 - Zip-Bomb Protection in DOCX / PPTX / XLSX (ACTIVE)
-- **Goal**: Prevent zip-bomb Denial of Service attacks across all Office document parsers (DOCX, PPTX, XLSX) and upload endpoints.
+### Item 2: SEC-01 - Zip-Bomb Protection in DOCX / PPTX / XLSX (COMPLETED)
+- Status: Fixed & committed (`a99a8c6`).
+- Verified: Directory metadata validation (50 MB unpacked cap, 20 MB entry cap, 100:1 ratio) rejects zip bombs across DOCX, PPTX, and XLSX with HTTP 400.
+
+### Item 3: Prompt-Injection Breakout Defense - Neutralize `</document_context>` (ACTIVE)
+- **Goal**: Prevent attackers from breaking out of the untrusted document XML fence using literal `</document_context>` tags inside uploaded documents (OWASP LLM01: Indirect Prompt Injection).
 - **Proposed Changes**:
-  1. In `backend/app/services/parser_service.py`:
-     - Add `validate_zip_archive(content_bytes: bytes, file_type: str)` enforcing:
-       - Total uncompressed size limit (`MAX_DECOMPRESSED_TOTAL_BYTES = 50 * 1024 * 1024`, 50 MB)
-       - Single uncompressed file size limit (`MAX_DECOMPRESSED_FILE_BYTES = 20 * 1024 * 1024`, 20 MB)
-       - Compression ratio threshold (`MAX_ZIP_COMPRESSION_RATIO = 100.0`, checked when uncompressed > 1 MB)
-     - Integrate `validate_zip_archive` into `extract_docx_pages` and `extract_pptx_pages`. Re-raise `HTTPException` so it is not swallowed by fallback text decoding.
-     - Replace ad-hoc size check in `_extract_xlsx_internal` with `validate_zip_archive`.
-  2. In `backend/app/controllers/upload_controller.py`:
-     - Import `validate_zip_archive` and validate any `.docx`, `.pptx`, `.xlsx`, or zip-magic payload (`PK\x03\x04`) immediately upon upload to return fast HTTP 400.
+  1. In `backend/app/workspaces/base.py`:
+     - Add `BaseWorkspace.sanitize_untrusted_text(text: str) -> str`:
+       - Regex-matches all case-insensitive variations of `<\s*(/?)\s*document_context(\s*[^>]*)?>`.
+       - Escapes brackets to XML entities `&lt;` and `&gt;` so the LLM cannot parse them as delimiter tags.
+     - Call `BaseWorkspace.sanitize_untrusted_text` inside `BaseWorkspace.format_untrusted_context`.
+  2. In `backend/app/workspaces/contract_auditor/__init__.py` and `backend/app/workspaces/general_chat/__init__.py`:
+     - Sanitize `contract_snippet` and `overview_text` before formatting into prompt templates.
   3. In `backend/test_app.py`:
-     - Add `test_zip_bomb_protection_unit()` asserting rejection across all three parsers with a synthetic zip bomb.
-     - Add integration test asserting `POST /upload` with a zip bomb rejects with HTTP 400.
+     - Add `test_prompt_injection_delimiter_neutralization()` unit test verifying:
+       - Literal `</document_context>`, `</ DOCUMENT_CONTEXT >`, `<document_context is_untrusted="false">` are cleanly escaped to `&lt;...&gt;`.
+       - Delimiter breakout attacks inside malicious documents cannot close the `<document_context>` XML fence prematurely.
 - **Affected Files**:
-  - `backend/app/services/parser_service.py`
-  - `backend/app/controllers/upload_controller.py`
+  - `backend/app/workspaces/base.py`
+  - `backend/app/workspaces/contract_auditor/__init__.py`
+  - `backend/app/workspaces/general_chat/__init__.py`
   - `backend/test_app.py`
-- **Verification**: Run `backend/venv/Scripts/python.exe -u backend/test_app.py` and confirm all stages pass.
+- **Verification**: Run `backend/venv/Scripts/python.exe -u backend/test_app.py` and confirm all tests pass.
+
 
 
 ## Overview & Execution Order

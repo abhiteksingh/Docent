@@ -112,7 +112,7 @@ class ContractAuditorWorkspace(BaseWorkspace):
 
         try:
             groq_client = AsyncGroq(api_key=settings.groq_api_key)
-            contract_snippet = full_text[:9000] if full_text else ""
+            contract_snippet = self.sanitize_untrusted_text(full_text[:9000]) if full_text else ""
             
             prompt = INITIAL_CONTRACT_AUDIT_PROMPT.format(
                 title=chat_title,
