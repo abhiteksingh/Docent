@@ -4,7 +4,10 @@ import cv2
 import logging
 import zipfile
 import io
+import csv
 import xml.etree.ElementTree as ET
+from typing import Any
+from datetime import datetime, date, time
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -48,7 +51,50 @@ def process_doc_pages(doc) -> list[dict]:
                 logger.error(f"Failed to OCR page {idx+1}: {ocr_err}")
     return pages_data
 
+MAX_DECOMPRESSED_TOTAL_BYTES = 50 * 1024 * 1024       # 50 MB total uncompressed
+MAX_DECOMPRESSED_FILE_BYTES = 20 * 1024 * 1024        # 20 MB max single uncompressed file inside zip
+MAX_ZIP_COMPRESSION_RATIO = 100.0                      # Max compression ratio (100:1)
+
+def validate_zip_archive(content_bytes: bytes, file_type: str = "archive") -> None:
+    """
+    Validates zip archives (DOCX, PPTX, XLSX) against zip-bomb Denial of Service attacks:
+    1. Total uncompressed size limit (50 MB)
+    2. Single uncompressed file size limit (20 MB)
+    3. Compression ratio threshold (>100:1)
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(content_bytes)) as z:
+            total_unpacked = 0
+            compressed_size = len(content_bytes)
+            for info in z.infolist():
+                if info.file_size > MAX_DECOMPRESSED_FILE_BYTES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Single entry inside {file_type} exceeds maximum {MAX_DECOMPRESSED_FILE_BYTES // (1024 * 1024)} MB limit."
+                    )
+                total_unpacked += info.file_size
+                if total_unpacked > MAX_DECOMPRESSED_TOTAL_BYTES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Decompressed {file_type} size exceeds the {MAX_DECOMPRESSED_TOTAL_BYTES // (1024 * 1024)} MB limit."
+                    )
+            if compressed_size > 0:
+                ratio = total_unpacked / compressed_size
+                if total_unpacked > 1 * 1024 * 1024 and ratio > MAX_ZIP_COMPRESSION_RATIO:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Compression ratio ({ratio:.1f}:1) for {file_type} exceeds safe threshold of {int(MAX_ZIP_COMPRESSION_RATIO)}:1 (possible zip bomb)."
+                    )
+    except HTTPException:
+        raise
+    except zipfile.BadZipFile:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid or corrupted {file_type} zip archive."
+        )
+
 def extract_docx_pages(content_bytes: bytes) -> list[dict]:
+    validate_zip_archive(content_bytes, file_type="Word document")
     try:
         with zipfile.ZipFile(io.BytesIO(content_bytes)) as docx:
             xml_content = docx.read('word/document.xml')
@@ -66,11 +112,14 @@ def extract_docx_pages(content_bytes: bytes) -> list[dict]:
                     "text": full_text[idx:idx + chunk_size]
                 })
             return pages
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"DOCX parser error: {e}")
         return [{"page": 1, "text": content_bytes.decode('utf-8', errors='ignore')[:3000]}]
 
 def extract_pptx_pages(content_bytes: bytes) -> list[dict]:
+    validate_zip_archive(content_bytes, file_type="PowerPoint presentation")
     try:
         pages = []
         with zipfile.ZipFile(io.BytesIO(content_bytes)) as pptx:
@@ -85,51 +134,200 @@ def extract_pptx_pages(content_bytes: bytes) -> list[dict]:
                     "text": slide_text if slide_text.strip() else f"[Empty Slide {idx+1}]"
                 })
         return pages
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"PPTX parser error: {e}")
         return [{"page": 1, "text": "[Error parsing slide deck]"}]
 
-def extract_xlsx_pages(content_bytes: bytes) -> list[dict]:
+def normalize_and_dedup_headers(raw_headers: list[Any]) -> list[str]:
+    headers = []
+    seen = {}
+    for idx, h in enumerate(raw_headers):
+        val = str(h).strip().lstrip('\ufeff') if h is not None else ""
+        if not val or val.lower().startswith("unnamed"):
+            val = f"Column_{idx + 1}"
+        count = seen.get(val.lower(), 0)
+        seen[val.lower()] = count + 1
+        if count > 0:
+            val = f"{val}_{count + 1}"
+        headers.append(val)
+    return headers
+
+def _extract_xlsx_internal(content_bytes: bytes) -> tuple[list[dict], list[dict], int]:
+    if len(content_bytes) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File size exceeds maximum 20 MB limit.")
     try:
-        text_runs = []
-        with zipfile.ZipFile(io.BytesIO(content_bytes)) as xlsx:
-            shared_strings = []
-            if 'xl/sharedStrings.xml' in xlsx.namelist():
-                root_ss = ET.fromstring(xlsx.read('xl/sharedStrings.xml'))
-                namespaces = {'ns': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
-                shared_strings = [node.text for node in root_ss.findall('.//ns:t', namespaces) if node.text]
-            
-            sheet_files = sorted([f for f in xlsx.namelist() if f.startswith('xl/worksheets/sheet')])
-            for sheet_file in sheet_files:
-                root_sheet = ET.fromstring(xlsx.read(sheet_file))
-                namespaces = {'ns': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
-                for row in root_sheet.findall('.//ns:row', namespaces):
-                    row_vals = []
-                    for cell in row.findall('.//ns:v', namespaces):
-                        val = cell.text
-                        t_attr = cell.get('t')
-                        if t_attr == 's' and val is not None:
-                            idx = int(val)
-                            if idx < len(shared_strings):
-                                row_vals.append(shared_strings[idx])
-                        elif val is not None:
-                            row_vals.append(val)
-                    if row_vals:
-                        text_runs.append(" | ".join(row_vals))
-                        
-        # Split into groups of 30 spreadsheet rows = Page
+        # Zip-bomb protection: verify decompressed stream size before openpyxl touches it
+        validate_zip_archive(content_bytes, file_type="spreadsheet")
+
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(content_bytes), read_only=True, data_only=True)
+        serialized_rows = []
+        structured_rows = []
+        MAX_TOTAL_ROWS = 50_000
+        total_rows_read = 0
+        total_file_rows = 0
+
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            rows_iter = ws.iter_rows(values_only=True)
+            try:
+                raw_header_row = next(rows_iter)
+            except StopIteration:
+                continue
+
+            if not raw_header_row or not any(raw_header_row):
+                continue
+
+            headers = normalize_and_dedup_headers(list(raw_header_row))
+            sheet_prefix = f"[{sheet_name} - Row " if len(wb.sheetnames) > 1 else "[Row "
+
+            for row_idx, row in enumerate(rows_iter, start=2):
+                if not any(v is not None for v in row):
+                    continue
+                total_file_rows += 1
+                if total_rows_read < MAX_TOTAL_ROWS:
+                    cell_strs = []
+                    row_dict = {"_row_num": row_idx}
+                    for h_idx, h in enumerate(headers):
+                        if h_idx < len(row):
+                            v = row[h_idx]
+                            if v is not None:
+                                if isinstance(v, (datetime, date)):
+                                    if hasattr(v, "time") and v.time() == time.min:
+                                        str_val = v.strftime("%Y-%m-%d")
+                                    elif isinstance(v, date) and not isinstance(v, datetime):
+                                        str_val = v.isoformat()
+                                    else:
+                                        str_val = v.isoformat()
+                                elif hasattr(v, "isoformat"):
+                                    str_val = v.isoformat()
+                                elif isinstance(v, float) and v.is_integer():
+                                    str_val = str(int(v))
+                                else:
+                                    str_val = str(v).strip()
+                                if str_val:
+                                    cell_strs.append(f"{h}: {str_val}")
+                                row_dict[h] = str_val
+                            else:
+                                row_dict[h] = None
+                        else:
+                            row_dict[h] = None
+                    if cell_strs:
+                        serialized_rows.append(f"{sheet_prefix}{row_idx}] " + " | ".join(cell_strs))
+                    else:
+                        serialized_rows.append(f"{sheet_prefix}{row_idx}] [Empty Row]")
+                    structured_rows.append(row_dict)
+                    total_rows_read += 1
+
+        wb.close()
+
+        if not serialized_rows:
+            return [{"page": 1, "text": "[Empty spreadsheet]"}], [], 0
+
         pages = []
         rows_per_page = 30
-        for idx in range(0, len(text_runs), rows_per_page):
-            page_text = "\n".join(text_runs[idx:idx + rows_per_page])
+        for p_idx in range(0, len(serialized_rows), rows_per_page):
+            chunk = serialized_rows[p_idx:p_idx + rows_per_page]
             pages.append({
-                "page": (idx // rows_per_page) + 1,
-                "text": page_text
+                "page": (p_idx // rows_per_page) + 1,
+                "text": "\n".join(chunk)
             })
-        return pages
+        return pages, structured_rows, total_file_rows
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"XLSX parser error: {e}")
-        return [{"page": 1, "text": "[Error parsing spreadsheet rows]"}]
+        return [{"page": 1, "text": f"[Error parsing spreadsheet rows: {e}]"}], [], 0
+
+def extract_xlsx_pages(content_bytes: bytes) -> list[dict]:
+    pages, _, _ = _extract_xlsx_internal(content_bytes)
+    return pages
+
+def _extract_csv_internal(content_bytes: bytes) -> tuple[list[dict], list[dict], int]:
+    if len(content_bytes) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File size exceeds maximum 20 MB limit.")
+    try:
+        try:
+            text = content_bytes.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            try:
+                text = content_bytes.decode('utf-8')
+            except UnicodeDecodeError:
+                text = content_bytes.decode('latin-1', errors='ignore')
+        if text.startswith('\ufeff'):
+            text = text[1:]
+
+        sample = text[:8192]
+        delimiter = ','
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=[',', ';', '\t', '|'])
+            delimiter = dialect.delimiter
+        except Exception:
+            for d in [',', ';', '\t', '|']:
+                if d in sample:
+                    delimiter = d
+                    break
+
+        reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+        raw_rows = []
+        for row in reader:
+            if any(cell.strip() for cell in row):
+                raw_rows.append(row)
+
+        if not raw_rows:
+            return [{"page": 1, "text": "[Empty CSV document]"}], [], 0
+
+        raw_headers = raw_rows[0]
+        headers = normalize_and_dedup_headers(raw_headers)
+        data_rows = raw_rows[1:]
+        total_file_rows = len(data_rows)
+
+        # Handle 1-row CSV gracefully
+        if not data_rows:
+            return [{"page": 1, "text": f"[Row 1] " + " | ".join(headers)}], [], 0
+
+        MAX_ROWS = 50_000
+        ingested_rows = data_rows[:MAX_ROWS] if len(data_rows) > MAX_ROWS else data_rows
+
+        serialized_rows = []
+        structured_rows = []
+        for idx, row in enumerate(ingested_rows):
+            excel_row_num = idx + 2
+            cell_strs = []
+            row_dict = {"_row_num": excel_row_num}
+            for h_idx, h in enumerate(headers):
+                cell_val = row[h_idx].strip() if h_idx < len(row) else ""
+                if cell_val != "":
+                    cell_strs.append(f"{h}: {cell_val}")
+                    row_dict[h] = cell_val
+                else:
+                    row_dict[h] = None
+            if cell_strs:
+                serialized_rows.append(f"[Row {excel_row_num}] " + " | ".join(cell_strs))
+            else:
+                serialized_rows.append(f"[Row {excel_row_num}] [Empty Row]")
+            structured_rows.append(row_dict)
+
+        pages = []
+        rows_per_page = 30
+        for p_idx in range(0, len(serialized_rows), rows_per_page):
+            chunk = serialized_rows[p_idx:p_idx + rows_per_page]
+            pages.append({
+                "page": (p_idx // rows_per_page) + 1,
+                "text": "\n".join(chunk)
+            })
+        return pages if pages else [{"page": 1, "text": "[Empty CSV document]"}], structured_rows, total_file_rows
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"CSV parser error: {e}")
+        return [{"page": 1, "text": f"[Error parsing CSV: {e}]"}], [], 0
+
+def extract_csv_pages(content_bytes: bytes) -> list[dict]:
+    pages, _, _ = _extract_csv_internal(content_bytes)
+    return pages
 
 def extract_txt_pages(content_bytes: bytes) -> list[dict]:
     try:
@@ -184,7 +382,7 @@ async def extract_file_text(files: list[tuple[str, bytes]]) -> list[dict]:
             elif filename.endswith((".xlsx", ".xls")):
                 pages_data = extract_xlsx_pages(file_bytes)
             elif filename.endswith(".csv"):
-                pages_data = extract_txt_pages(file_bytes)
+                pages_data = extract_csv_pages(file_bytes)
             else:
                 # Fallback for plain text, markdown, json, extensionless, etc.
                 pages_data = extract_txt_pages(file_bytes)
@@ -197,6 +395,47 @@ async def extract_file_text(files: list[tuple[str, bytes]]) -> list[dict]:
             continue
             
     return all_pages
+
+async def extract_spreadsheet_payload(files: list[tuple[str, bytes]]) -> tuple[list[dict], list[dict], int]:
+    """
+    Extracts serialized RAG pages, structured row records, and total row count
+    specifically for spreadsheet analytics.
+    """
+    all_pages = []
+    all_structured_rows = []
+    total_rows = 0
+
+    for item in files:
+        if not isinstance(item, tuple) or len(item) != 2:
+            logger.warning(f"Skipping malformed file payload: {item}")
+            continue
+
+        raw_filename, file_bytes = item
+        filename = (raw_filename or "unnamed_spreadsheet.csv").strip().lower()
+        display_name = raw_filename or "unnamed_spreadsheet.csv"
+
+        logger.info(f"Ingesting spreadsheet payload: {filename}, size: {len(file_bytes)} bytes")
+
+        try:
+            if filename.endswith((".xlsx", ".xls")):
+                pages, rows, count = _extract_xlsx_internal(file_bytes)
+            elif filename.endswith(".csv"):
+                pages, rows, count = _extract_csv_internal(file_bytes)
+            else:
+                pages = extract_txt_pages(file_bytes)
+                rows = []
+                count = 0
+
+            for p in pages:
+                p["filename"] = display_name
+            all_pages.extend(pages)
+            all_structured_rows.extend(rows)
+            total_rows += count
+        except Exception as sheet_err:
+            logger.error(f"Error parsing spreadsheet {filename}: {sheet_err}")
+            raise sheet_err
+
+    return all_pages, all_structured_rows, total_rows
 
 def extract_topic_header(text: str) -> str:
     import re

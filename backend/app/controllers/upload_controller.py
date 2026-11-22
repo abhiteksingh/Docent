@@ -10,7 +10,12 @@ from backend.app.database.session import get_db, async_session
 import inspect
 from backend.app.repositories.chat_repository import SQLAlchemyChatRepository
 from backend.app.services.vector_service import PineconeVectorService
-from backend.app.services.parser_service import extract_file_text, extract_spreadsheet_payload, split_parent_child_by_page
+from backend.app.services.parser_service import (
+    extract_file_text,
+    extract_spreadsheet_payload,
+    split_parent_child_by_page,
+    validate_zip_archive,
+)
 from backend.app.config.workspace_registry import get_workspace_config
 from backend.app.workspaces.registry import get_workspace
 from backend.app.workspaces.types import WorkspaceType
@@ -142,6 +147,9 @@ async def upload_chat(
                 status_code=400,
                 detail=f"File '{file.filename}' exceeds maximum allowed size of 25MB."
             )
+        # Immediate zip-bomb check for any zip-based format or zip-magic payload
+        if file.filename.lower().endswith(('.docx', '.pptx', '.xlsx')) or content.startswith(b"PK\x03\x04"):
+            validate_zip_archive(content, file_type=file.filename)
         file_payloads.append((file.filename, content))
 
     # Strict validation directly against the 5 enum options

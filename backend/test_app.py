@@ -360,6 +360,60 @@ async def test_bg_process_pdf_session_isolation():
         assert "Session isolation test content." in (chat["raw_text"] or "")
     print("      [Unit Test] bg_process_pdf self-managed session lifecycle verified.", flush=True)
 
+def test_zip_bomb_protection_unit():
+    print("      [Unit Test] Testing zip-bomb protection for DOCX, PPTX, and XLSX...", flush=True)
+    import zipfile
+    import io
+    from fastapi import HTTPException
+    from backend.app.services.parser_service import (
+        validate_zip_archive,
+        extract_docx_pages,
+        extract_pptx_pages,
+        _extract_xlsx_internal
+    )
+
+    # 1. Generate an in-memory zip bomb (>50 MB uncompressed, compressed to <50 KB)
+    buf_docx = io.BytesIO()
+    with zipfile.ZipFile(buf_docx, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", b"0" * (55 * 1024 * 1024))
+    bomb_docx_bytes = buf_docx.getvalue()
+
+    # Assert validate_zip_archive raises HTTPException 400
+    try:
+        validate_zip_archive(bomb_docx_bytes, file_type="Word document")
+        assert False, "Expected HTTPException on zip bomb"
+    except HTTPException as e:
+        assert e.status_code == 400
+        assert any(phrase in e.detail for phrase in ["20 MB", "50 MB", "Compression ratio"])
+
+    # Assert extract_docx_pages raises HTTPException 400
+    try:
+        extract_docx_pages(bomb_docx_bytes)
+        assert False, "Expected HTTPException on docx zip bomb"
+    except HTTPException as e:
+        assert e.status_code == 400
+
+    # 2. Generate a zip bomb with PPTX slide structure
+    buf_ppt = io.BytesIO()
+    with zipfile.ZipFile(buf_ppt, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ppt/slides/slide1.xml", b"0" * (55 * 1024 * 1024))
+    bomb_ppt_bytes = buf_ppt.getvalue()
+
+    try:
+        extract_pptx_pages(bomb_ppt_bytes)
+        assert False, "Expected HTTPException on pptx zip bomb"
+    except HTTPException as e:
+        assert e.status_code == 400
+
+    # 3. Assert _extract_xlsx_internal raises HTTPException 400
+    try:
+        _extract_xlsx_internal(bomb_docx_bytes)
+        assert False, "Expected HTTPException on xlsx zip bomb"
+    except HTTPException as e:
+        assert e.status_code == 400
+
+    print("      [Unit Test] Zip-bomb protection for DOCX/PPTX/XLSX strictly verified.", flush=True)
+
 def test_workflow():
     # Setup test DB tables
     asyncio.run(init_test_db())
@@ -368,6 +422,7 @@ def test_workflow():
     asyncio.run(test_extract_file_text_unit())
     test_workspace_types_unit()
     asyncio.run(test_bg_process_pdf_session_isolation())
+    test_zip_bomb_protection_unit()
 
     print("[3/15] Creating TestClient...", flush=True)
     client = TestClient(app)
@@ -378,6 +433,17 @@ def test_workflow():
     assert inv_resp.status_code == 400, f"Expected 400 on unknown workspace_type, got {inv_resp.status_code}"
     assert "Unknown workspace_type" in inv_resp.json()["detail"]
     print("      Strict-raise HTTP 400 on unknown workspace verified.", flush=True)
+
+    # Test strict HTTP 400 rejection on zip bomb upload
+    import zipfile, io
+    bomb_buf = io.BytesIO()
+    with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", b"0" * (55 * 1024 * 1024))
+    bomb_file = [("files", ("malicious.docx", bomb_buf.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))]
+    bomb_resp = client.post("/upload?workspace_type=general-workspace", files=bomb_file)
+    assert bomb_resp.status_code == 400, f"Expected 400 on zip bomb, got {bomb_resp.status_code}: {bomb_resp.text}"
+    assert any(phrase in bomb_resp.json()["detail"] for phrase in ["20 MB", "50 MB", "Compression ratio"])
+    print("      Strict-raise HTTP 400 on zip bomb upload verified.", flush=True)
 
     # 1. Test POST /upload with default 'general-workspace'
     print("[4/15] Testing POST /upload with 'general-workspace'...", flush=True)
