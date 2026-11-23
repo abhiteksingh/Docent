@@ -110,6 +110,13 @@ async def bg_process_pdf(
                 await _execute_with_repo(repo)
     except Exception as e:
         logger.error(f"Failed background processing for chat {chat_id}: {e}")
+        # Clean up any orphan Pinecone vectors written before the failure
+        try:
+            await vector_service.delete_index(chat_id)
+            logger.info(f"Cleaned up orphan Pinecone vectors for failed chat {chat_id}.")
+        except Exception as vec_err:
+            logger.warning(f"Failed to clean up Pinecone namespace for {chat_id}: {vec_err}")
+
         try:
             if chat_repo is not None:
                 await chat_repo.update_chat_status(chat_id, "failed")

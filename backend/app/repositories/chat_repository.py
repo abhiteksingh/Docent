@@ -1,3 +1,5 @@
+from datetime import datetime, timezone, timedelta
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from typing import List, Dict, Any, Optional
@@ -36,8 +38,28 @@ class SQLAlchemyChatRepository:
             "raw_text": chat.raw_text,
             "chunks_json": chat.chunks_json,
             "workspace_type": chat.workspace_type,
-            "analysis_results_json": chat.analysis_results_json
+            "analysis_results_json": chat.analysis_results_json,
+            "table_data_json": chat.table_data_json,
+            "created_at": chat.created_at.isoformat() if getattr(chat, "created_at", None) else None,
+            "updated_at": chat.updated_at.isoformat() if getattr(chat, "updated_at", None) else None
         }
+
+    async def reconcile_stuck_processing_chats(self, max_age_minutes: int = 15) -> int:
+        """
+        Reconciles any chats stuck in 'processing' state older than max_age_minutes
+        (e.g., due to ungraceful worker termination, container restart, OOM)
+        and marks them as 'failed'.
+        Returns the number of reconciled chats.
+        """
+        threshold = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
+        stmt = (
+            update(Chat)
+            .where(Chat.status == "processing", Chat.created_at <= threshold)
+            .values(status="failed")
+        )
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return result.rowcount
 
     async def load_chats(self, user_id: str, workspace_type: Optional[str] = None) -> List[Dict[str, Any]]:
         if not user_id:
@@ -89,6 +111,14 @@ class SQLAlchemyChatRepository:
         chat = result.scalar_one_or_none()
         if chat:
             chat.analysis_results_json = analysis_results_json
+            await self.session.commit()
+
+    async def update_chat_table_data(self, chat_id: str, table_data_json: str) -> None:
+        stmt = select(Chat).where(Chat.id == chat_id)
+        result = await self.session.execute(stmt)
+        chat = result.scalar_one_or_none()
+        if chat:
+            chat.table_data_json = table_data_json
             await self.session.commit()
 
     async def save_message(

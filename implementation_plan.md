@@ -10,26 +10,34 @@
 - Status: Fixed & committed (`a99a8c6`).
 - Verified: Directory metadata validation (50 MB unpacked cap, 20 MB entry cap, 100:1 ratio) rejects zip bombs across DOCX, PPTX, and XLSX with HTTP 400.
 
-### Item 3: Prompt-Injection Breakout Defense - Neutralize `</document_context>` (ACTIVE)
-- **Goal**: Prevent attackers from breaking out of the untrusted document XML fence using literal `</document_context>` tags inside uploaded documents (OWASP LLM01: Indirect Prompt Injection).
+### Item 3: Prompt-Injection Breakout Defense (COMPLETED)
+- Status: Fixed & committed (`4a107c7`).
+- Verified: Delimiter tags (`</document_context>`) inside untrusted document text are neutralized to character entities (`&lt;/document_context&gt;`).
+
+### Item 4: REL-04 & Stuck Jobs - Orphan Vector Cleanup & Startup Reconciliation (ACTIVE)
+- **Goal**:
+  1. Clean up orphan Pinecone vectors in `bg_process_pdf` if downstream ingestion fails (e.g. LLM failure/timeout after vector write).
+  2. Implement startup reconciliation in `lifespan` to mark chats stuck in `"processing"` for 15+ minutes as `"failed"` after server restart/crash.
 - **Proposed Changes**:
-  1. In `backend/app/workspaces/base.py`:
-     - Add `BaseWorkspace.sanitize_untrusted_text(text: str) -> str`:
-       - Regex-matches all case-insensitive variations of `<\s*(/?)\s*document_context(\s*[^>]*)?>`.
-       - Escapes brackets to XML entities `&lt;` and `&gt;` so the LLM cannot parse them as delimiter tags.
-     - Call `BaseWorkspace.sanitize_untrusted_text` inside `BaseWorkspace.format_untrusted_context`.
-  2. In `backend/app/workspaces/contract_auditor/__init__.py` and `backend/app/workspaces/general_chat/__init__.py`:
-     - Sanitize `contract_snippet` and `overview_text` before formatting into prompt templates.
-  3. In `backend/test_app.py`:
-     - Add `test_prompt_injection_delimiter_neutralization()` unit test verifying:
-       - Literal `</document_context>`, `</ DOCUMENT_CONTEXT >`, `<document_context is_untrusted="false">` are cleanly escaped to `&lt;...&gt;`.
-       - Delimiter breakout attacks inside malicious documents cannot close the `<document_context>` XML fence prematurely.
+  1. In `backend/app/models/chat_model.py`:
+     - Add `created_at` and `updated_at` timestamps (`DateTime(timezone=True)`) to `Chat`.
+  2. In `backend/app/repositories/chat_repository.py`:
+     - Add `reconcile_stuck_processing_chats(max_age_minutes: int = 15) -> int` to update stuck chats.
+  3. In `backend/app/controllers/upload_controller.py`:
+     - In `bg_process_pdf` exception block, call `await vector_service.delete_index(chat_id)` to purge orphaned Pinecone vectors on ingestion failure.
+  4. In `backend/app/main.py`:
+     - Add startup reconciliation call inside `lifespan` context manager.
+  5. In `backend/test_app.py`:
+     - Add unit test verifying Pinecone vectors are cleaned up when `bg_process_pdf` encounters a downstream failure.
+     - Add unit test verifying startup reconciliation marks 15m+ stuck chats as `"failed"` while preserving active recent chats.
 - **Affected Files**:
-  - `backend/app/workspaces/base.py`
-  - `backend/app/workspaces/contract_auditor/__init__.py`
-  - `backend/app/workspaces/general_chat/__init__.py`
+  - `backend/app/models/chat_model.py`
+  - `backend/app/repositories/chat_repository.py`
+  - `backend/app/controllers/upload_controller.py`
+  - `backend/app/main.py`
   - `backend/test_app.py`
 - **Verification**: Run `backend/venv/Scripts/python.exe -u backend/test_app.py` and confirm all tests pass.
+
 
 
 

@@ -1,4 +1,5 @@
-from sqlalchemy import String
+from datetime import datetime, timezone
+from sqlalchemy import String, DateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import List, Optional
 from backend.app.database.base_model import Base
@@ -14,6 +15,18 @@ class Chat(Base):
     raw_text: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     chunks_json: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     analysis_results_json: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    table_data_json: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
 
     messages: Mapped[List["Message"]] = relationship(
         "Message", back_populates="chat", cascade="all, delete-orphan", passive_deletes=True

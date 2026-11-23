@@ -43,6 +43,7 @@ async def override_get_db():
 class MockVectorService:
     def __init__(self):
         self.indices = {}
+        self.deleted_namespaces = []
 
     async def create_index(self, chat_id: str, chunks: List[dict]) -> None:
         self.indices[chat_id] = chunks
@@ -60,6 +61,7 @@ class MockVectorService:
         return [(doc, 1.0)]
 
     async def delete_index(self, chat_id: str) -> None:
+        self.deleted_namespaces.append(chat_id)
         if chat_id in self.indices:
             del self.indices[chat_id]
 
@@ -446,6 +448,104 @@ def test_prompt_injection_delimiter_neutralization():
 
     print("      [Unit Test] Prompt-injection delimiter neutralization strictly verified.", flush=True)
 
+async def test_orphan_pinecone_cleanup_unit():
+    print("      [Unit Test] Testing orphan Pinecone vector cleanup on downstream ingestion failure...", flush=True)
+    from backend.app.controllers.upload_controller import bg_process_pdf
+    from backend.app.repositories.chat_repository import SQLAlchemyChatRepository
+    from backend.app.workspaces.registry import get_workspace
+    from backend.app.workspaces.types import WorkspaceType
+    from unittest.mock import patch
+
+    # 1. Create a chat session
+    async with async_session() as session:
+        repo = SQLAlchemyChatRepository(session)
+        fail_chat_id = await repo.create_chat("fail_test.txt", user_id="test_suite_user_id", workspace_type="general-workspace")
+
+    # 2. Mock ws_handler.on_upload to raise an unhandled exception AFTER vectors are written
+    ws = get_workspace(WorkspaceType.GENERAL_WORKSPACE)
+    mock_vec = MockVectorService()
+    file_payloads = [("fail_test.txt", b"Content that succeeds parsing but fails in LLM analysis.")]
+
+    with patch.object(ws, 'on_upload', side_effect=RuntimeError("Simulated LLM API 500 downstream error")):
+        await bg_process_pdf(fail_chat_id, file_payloads, mock_vec)
+
+    # 3. Assert status is marked 'failed'
+    async with async_session() as session:
+        repo = SQLAlchemyChatRepository(session)
+        chat = await repo.get_chat(fail_chat_id)
+        assert chat["status"] == "failed"
+
+    # 4. Assert delete_index was called for fail_chat_id, preventing orphan vectors in Pinecone
+    assert fail_chat_id in mock_vec.deleted_namespaces
+    assert fail_chat_id not in mock_vec.indices
+    print("      [Unit Test] Orphan Pinecone vector cleanup on failure verified.", flush=True)
+
+async def test_stuck_chats_startup_reconciliation_unit():
+    print("      [Unit Test] Testing 15m+ stuck processing chat startup reconciliation...", flush=True)
+    from datetime import datetime, timezone, timedelta
+    from backend.app.repositories.chat_repository import SQLAlchemyChatRepository
+    from backend.app.models.chat_model import Chat
+    import uuid
+
+    stuck_old_id = str(uuid.uuid4())
+    active_recent_id = str(uuid.uuid4())
+    completed_id = str(uuid.uuid4())
+
+    now = datetime.now(timezone.utc)
+    twenty_mins_ago = now - timedelta(minutes=20)
+    five_mins_ago = now - timedelta(minutes=5)
+
+    async with async_session() as session:
+        # 1. Chat stuck in processing for 20 minutes (exceeds 15m threshold)
+        chat_old = Chat(
+            id=stuck_old_id,
+            title="old_stuck.pdf",
+            status="processing",
+            workspace_type="general-workspace",
+            user_id="test_suite_user_id",
+            created_at=twenty_mins_ago,
+            updated_at=twenty_mins_ago
+        )
+        # 2. Chat currently processing for only 5 minutes (< 15m threshold)
+        chat_recent = Chat(
+            id=active_recent_id,
+            title="active_recent.pdf",
+            status="processing",
+            workspace_type="general-workspace",
+            user_id="test_suite_user_id",
+            created_at=five_mins_ago,
+            updated_at=five_mins_ago
+        )
+        # 3. Already completed chat
+        chat_completed = Chat(
+            id=completed_id,
+            title="completed.pdf",
+            status="completed",
+            workspace_type="general-workspace",
+            user_id="test_suite_user_id",
+            created_at=twenty_mins_ago,
+            updated_at=twenty_mins_ago
+        )
+        session.add_all([chat_old, chat_recent, chat_completed])
+        await session.commit()
+
+    # Run reconciliation
+    async with async_session() as session:
+        repo = SQLAlchemyChatRepository(session)
+        reconciled_count = await repo.reconcile_stuck_processing_chats(max_age_minutes=15)
+        assert reconciled_count >= 1
+
+        old_res = await repo.get_chat(stuck_old_id)
+        assert old_res["status"] == "failed"
+
+        recent_res = await repo.get_chat(active_recent_id)
+        assert recent_res["status"] == "processing"
+
+        comp_res = await repo.get_chat(completed_id)
+        assert comp_res["status"] == "completed"
+
+    print("      [Unit Test] 15m+ stuck processing reconciliation verified.", flush=True)
+
 def test_workflow():
     # Setup test DB tables
     asyncio.run(init_test_db())
@@ -456,6 +556,8 @@ def test_workflow():
     asyncio.run(test_bg_process_pdf_session_isolation())
     test_zip_bomb_protection_unit()
     test_prompt_injection_delimiter_neutralization()
+    asyncio.run(test_orphan_pinecone_cleanup_unit())
+    asyncio.run(test_stuck_chats_startup_reconciliation_unit())
 
     print("[3/15] Creating TestClient...", flush=True)
     client = TestClient(app)
