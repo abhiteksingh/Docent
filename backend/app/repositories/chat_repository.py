@@ -44,22 +44,33 @@ class SQLAlchemyChatRepository:
             "updated_at": chat.updated_at.isoformat() if getattr(chat, "updated_at", None) else None
         }
 
-    async def reconcile_stuck_processing_chats(self, max_age_minutes: int = 15) -> int:
+    async def reconcile_stuck_processing_chats(self, max_age_minutes: int = 15, vector_service: Optional[Any] = None) -> List[str]:
         """
         Reconciles any chats stuck in 'processing' state older than max_age_minutes
-        (e.g., due to ungraceful worker termination, container restart, OOM)
-        and marks them as 'failed'.
-        Returns the number of reconciled chats.
+        (e.g., due to ungraceful worker termination, container restart, OOM),
+        purges their Pinecone vector namespaces, and marks them as 'failed'.
+        Returns list of reconciled chat_ids.
         """
         threshold = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
-        stmt = (
-            update(Chat)
-            .where(Chat.status == "processing", Chat.created_at <= threshold)
-            .values(status="failed")
-        )
+        stmt = select(Chat).where(Chat.status == "processing", Chat.created_at <= threshold)
         result = await self.session.execute(stmt)
-        await self.session.commit()
-        return result.rowcount
+        stuck_chats = result.scalars().all()
+
+        reconciled_ids: List[str] = []
+        for chat in stuck_chats:
+            chat.status = "failed"
+            chat.updated_at = datetime.now(timezone.utc)
+            reconciled_ids.append(chat.id)
+            if vector_service:
+                try:
+                    await vector_service.delete_index(chat.id)
+                except Exception:
+                    # Never let vector cleanup error abort startup reconciliation
+                    pass
+
+        if reconciled_ids:
+            await self.session.commit()
+        return reconciled_ids
 
     async def load_chats(self, user_id: str, workspace_type: Optional[str] = None) -> List[Dict[str, Any]]:
         if not user_id:

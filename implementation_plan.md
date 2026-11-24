@@ -14,25 +14,37 @@
 - Status: Fixed & committed (`4a107c7`).
 - Verified: Delimiter tags (`</document_context>`) inside untrusted document text are neutralized to character entities (`&lt;/document_context&gt;`).
 
-### Item 4: REL-04 & Stuck Jobs - Orphan Vector Cleanup & Startup Reconciliation (ACTIVE)
+### Item 4: REL-04 & Stuck Jobs - Orphan Vector Cleanup & Startup Reconciliation (ACTIVE - HARDENING)
 - **Goal**:
-  1. Clean up orphan Pinecone vectors in `bg_process_pdf` if downstream ingestion fails (e.g. LLM failure/timeout after vector write).
-  2. Implement startup reconciliation in `lifespan` to mark chats stuck in `"processing"` for 15+ minutes as `"failed"` after server restart/crash.
+  1. Purge orphan Pinecone vectors in `bg_process_pdf` if downstream ingestion fails (without masking root exceptions).
+  2. Implement startup reconciliation sweep in `lifespan` that marks chats stuck in `"processing"` for 15+ minutes as `"failed"` AND deletes their Pinecone vector namespaces.
+  3. Safe `delete_index`: Ensure `delete_index` handles missing index / None safely, never throws unhandled exceptions, and never masks ingestion errors.
+  4. Heartbeat: Refresh `updated_at` at key ingestion milestones (post-parse, post-chunk, post-index, post-analysis) so slow, healthy uploads are never prematurely marked as failed.
 - **Proposed Changes**:
   1. In `backend/app/models/chat_model.py`:
-     - Add `created_at` and `updated_at` timestamps (`DateTime(timezone=True)`) to `Chat`.
+     - Maintain `created_at` and `updated_at` with timezone-aware defaults.
   2. In `backend/app/repositories/chat_repository.py`:
-     - Add `reconcile_stuck_processing_chats(max_age_minutes: int = 15) -> int` to update stuck chats.
-  3. In `backend/app/controllers/upload_controller.py`:
-     - In `bg_process_pdf` exception block, call `await vector_service.delete_index(chat_id)` to purge orphaned Pinecone vectors on ingestion failure.
-  4. In `backend/app/main.py`:
-     - Add startup reconciliation call inside `lifespan` context manager.
-  5. In `backend/test_app.py`:
-     - Add unit test verifying Pinecone vectors are cleaned up when `bg_process_pdf` encounters a downstream failure.
-     - Add unit test verifying startup reconciliation marks 15m+ stuck chats as `"failed"` while preserving active recent chats.
+     - Add `touch_chat(chat_id: str)` to refresh `updated_at = datetime.now(timezone.utc)`. Also update `updated_at` on `update_chat_*` methods.
+     - Refactor `reconcile_stuck_processing_chats(max_age_minutes: int = 15, vector_service: Optional[Any] = None) -> List[str]`:
+       - Query stale chats where `status == 'processing'` and `coalesce(updated_at, created_at) <= threshold`.
+       - For each stale chat: call `await vector_service.delete_index(chat.id)` safely (if vector_service provided), set status to `'failed'`, and update `updated_at`.
+       - Return list of affected chat IDs.
+  3. In `backend/app/services/vector_service.py`:
+     - Make `delete_index` completely safe against `AttributeError` (e.g. if `self.index` is None or uninitialized) and ignore not-found/namespace-empty errors gracefully.
+  4. In `backend/app/controllers/upload_controller.py`:
+     - In `bg_process_pdf`, call `await repo.touch_chat(chat_id)` at key milestones (after text extraction, after chunking/vector indexing, and after workspace analysis).
+     - Ensure the cleanup `except` block catches `Exception` around `vector_service.delete_index` with warning logging and does not re-raise or mask original errors.
+  5. In `backend/app/main.py`:
+     - Pass `vector_service` into `reconcile_stuck_processing_chats` during `lifespan` startup so orphan vectors from pre-crash jobs are cleaned up from Pinecone.
+  6. In `backend/test_app.py`:
+     - Update unit tests to verify:
+       - Startup reconciliation deletes Pinecone namespaces for 15m+ stale chats.
+       - Healthy processing chats with recently refreshed `updated_at` are NOT marked failed even if `created_at` was >15m ago.
+       - `delete_index` error does not crash the cleanup or mask errors.
 - **Affected Files**:
   - `backend/app/models/chat_model.py`
   - `backend/app/repositories/chat_repository.py`
+  - `backend/app/services/vector_service.py`
   - `backend/app/controllers/upload_controller.py`
   - `backend/app/main.py`
   - `backend/test_app.py`

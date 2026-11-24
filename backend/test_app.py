@@ -485,7 +485,13 @@ async def test_stuck_chats_startup_reconciliation_unit():
     from datetime import datetime, timezone, timedelta
     from backend.app.repositories.chat_repository import SQLAlchemyChatRepository
     from backend.app.models.chat_model import Chat
+    from backend.app.services.vector_service import PineconeVectorService
     import uuid
+
+    # 0. Test defensive delete_index when index is None (never raises AttributeError)
+    safe_vec = PineconeVectorService.__new__(PineconeVectorService)
+    safe_vec.index = None
+    await safe_vec.delete_index("nonexistent-chat-id")
 
     stuck_old_id = str(uuid.uuid4())
     active_recent_id = str(uuid.uuid4())
@@ -529,11 +535,18 @@ async def test_stuck_chats_startup_reconciliation_unit():
         session.add_all([chat_old, chat_recent, chat_completed])
         await session.commit()
 
-    # Run reconciliation
+    # Run reconciliation with vector service to verify vector cleanup
+    mock_vec = MockVectorService()
+    mock_vec.indices[stuck_old_id] = ["mock_chunk"]
+
     async with async_session() as session:
         repo = SQLAlchemyChatRepository(session)
-        reconciled_count = await repo.reconcile_stuck_processing_chats(max_age_minutes=15)
-        assert reconciled_count >= 1
+        reconciled_ids = await repo.reconcile_stuck_processing_chats(max_age_minutes=15, vector_service=mock_vec)
+        assert len(reconciled_ids) >= 1
+        assert stuck_old_id in reconciled_ids
+        # Vector cleanup verified
+        assert stuck_old_id in mock_vec.deleted_namespaces
+        assert active_recent_id not in mock_vec.deleted_namespaces
 
         old_res = await repo.get_chat(stuck_old_id)
         assert old_res["status"] == "failed"
@@ -544,7 +557,7 @@ async def test_stuck_chats_startup_reconciliation_unit():
         comp_res = await repo.get_chat(completed_id)
         assert comp_res["status"] == "completed"
 
-    print("      [Unit Test] 15m+ stuck processing reconciliation verified.", flush=True)
+    print("      [Unit Test] 15m+ stuck processing reconciliation & vector cleanup verified.", flush=True)
 
 def test_workflow():
     # Setup test DB tables

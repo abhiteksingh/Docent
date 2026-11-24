@@ -98,9 +98,11 @@ class PineconeVectorService:
     async def delete_index(self, chat_id: str) -> None:
         def _delete():
             try:
+                if not hasattr(self, "index") or self.index is None:
+                    return
                 # Deletes all vectors inside the chat_id namespace
                 self.index.delete(delete_all=True, namespace=chat_id)
                 logger.info(f"Deleted all vectors in Pinecone namespace: {chat_id}")
             except Exception as e:
-                logger.warning(f"Error deleting namespace {chat_id} from Pinecone: {e}")
+                logger.warning(f"Safe ignored error deleting namespace {chat_id} from Pinecone: {e}")
         await run_in_threadpool(_delete)

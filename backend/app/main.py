@@ -20,11 +20,22 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing system components and database tables under clean app structure...")
     await init_db()
     try:
+        vec_service = None
+        try:
+            from backend.app.controllers.upload_controller import get_vector_service
+            override = app.dependency_overrides.get(get_vector_service)
+            if override:
+                vec_service = override()
+            else:
+                vec_service = get_vector_service()
+        except Exception as v_err:
+            logger.warning(f"Vector service initialization skipped during startup reconciliation: {v_err}")
+
         async with async_session() as session:
             repo = SQLAlchemyChatRepository(session)
-            reconciled = await repo.reconcile_stuck_processing_chats(max_age_minutes=15)
-            if reconciled > 0:
-                logger.warning(f"Startup reconciliation: marked {reconciled} orphaned/stuck chat(s) as 'failed'.")
+            reconciled = await repo.reconcile_stuck_processing_chats(max_age_minutes=15, vector_service=vec_service)
+            if reconciled:
+                logger.warning(f"Startup reconciliation: marked {len(reconciled)} orphaned/stuck chat(s) as 'failed' and purged vectors: {reconciled}")
     except Exception as rec_err:
         logger.error(f"Error during startup chat reconciliation: {rec_err}")
     yield
