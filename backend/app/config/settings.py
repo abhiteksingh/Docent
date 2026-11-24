@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     child_chunk_size: int = 300
     child_chunk_overlap: int = 50
     cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
-    supabase_url: str = "https://scdjadzpripubvwjhobg.supabase.co"
+    supabase_url: str = ""
     supabase_jwt_secret: str = ""
 
     model_config = SettingsConfigDict(
