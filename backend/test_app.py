@@ -416,6 +416,46 @@ def test_zip_bomb_protection_unit():
 
     print("      [Unit Test] Zip-bomb protection for DOCX/PPTX/XLSX strictly verified.", flush=True)
 
+def test_magic_bytes_protection_unit():
+    print("      [Unit Test] Testing magic-bytes header sniffing (SEC-03)...", flush=True)
+    from fastapi import HTTPException
+    from backend.app.controllers.upload_controller import validate_file_magic_bytes
+
+    # 1. PE Executable disguised as PDF
+    pe_header = b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00"
+    try:
+        validate_file_magic_bytes("invoice.pdf", pe_header)
+        assert False, "Expected 400 for PE header disguised as PDF"
+    except HTTPException as e:
+        assert e.status_code == 400
+        assert "%PDF-" in e.detail
+
+    # 2. Executable / binary with null bytes disguised as text
+    try:
+        validate_file_magic_bytes("notes.txt", pe_header)
+        assert False, "Expected 400 for binary disguised as text"
+    except HTTPException as e:
+        assert e.status_code == 400
+        assert "binary/null bytes" in e.detail
+
+    # 3. Random binary disguised as DOCX
+    try:
+        validate_file_magic_bytes("contract.docx", b"\x7fELF\x02\x01\x01\x00")
+        assert False, "Expected 400 for ELF binary disguised as DOCX"
+    except HTTPException as e:
+        assert e.status_code == 400
+        assert "zip archive" in e.detail
+
+    # 4. Valid PDF passes
+    validate_file_magic_bytes("legit.pdf", b"%PDF-1.7\n1 0 obj\n<<>>\nendobj")
+
+    # 5. Valid text passes
+    validate_file_magic_bytes("legit.txt", b"Hello, this is pure clean text.")
+
+    # 6. Valid DOCX zip signature passes magic byte check
+    validate_file_magic_bytes("legit.docx", b"PK\x03\x04\x14\x00\x06\x00")
+    print("      [Unit Test] Magic-bytes header sniffing strictly verified.", flush=True)
+
 def test_prompt_injection_delimiter_neutralization():
     print("      [Unit Test] Testing prompt-injection XML delimiter neutralization...", flush=True)
     from backend.app.workspaces.base import BaseWorkspace
@@ -614,6 +654,7 @@ def test_workflow():
     test_workspace_types_unit()
     asyncio.run(test_bg_process_pdf_session_isolation())
     test_zip_bomb_protection_unit()
+    test_magic_bytes_protection_unit()
     test_prompt_injection_delimiter_neutralization()
     asyncio.run(test_orphan_pinecone_cleanup_unit())
     asyncio.run(test_stuck_chats_startup_reconciliation_unit())
@@ -638,6 +679,13 @@ def test_workflow():
     bomb_resp = client.post("/upload?workspace_type=general-workspace", files=bomb_file)
     assert bomb_resp.status_code == 400, f"Expected 400 on zip bomb, got {bomb_resp.status_code}: {bomb_resp.text}"
     assert any(phrase in bomb_resp.json()["detail"] for phrase in ["20 MB", "50 MB", "Compression ratio"])
+
+    # Test strict HTTP 400 rejection on spoofed executable disguised as PDF (SEC-03)
+    spoofed_file = [("files", ("exploit.pdf", b"MZ\x90\x00\x03\x00\x00\x00", "application/pdf"))]
+    spoofed_resp = client.post("/upload?workspace_type=general-workspace", files=spoofed_file)
+    assert spoofed_resp.status_code == 400, f"Expected 400 on spoofed PDF, got {spoofed_resp.status_code}"
+    assert "%PDF-" in spoofed_resp.json()["detail"]
+    print("      Strict-raise HTTP 400 on spoofed magic bytes verified.", flush=True)
     print("      Strict-raise HTTP 400 on zip bomb upload verified.", flush=True)
 
     # 1. Test POST /upload with default 'general-workspace'

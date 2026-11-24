@@ -134,6 +134,46 @@ async def bg_process_pdf(
         except Exception as status_err:
             logger.error(f"Failed to record failed status for chat {chat_id}: {status_err}")
 
+def validate_file_magic_bytes(filename: str, content: bytes) -> None:
+    """
+    Validates file header magic bytes to prevent file extension spoofing attacks (SEC-03).
+    Rejects disguised executables, binary blobs, and corrupted payloads.
+    """
+    fn_lower = filename.lower()
+
+    # 1. PDF files must start with %PDF-
+    if fn_lower.endswith(".pdf"):
+        if not content.startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"File '{filename}' declared as PDF but does not contain a valid %PDF- header."
+            )
+
+    # 2. Modern OpenXML Office files (DOCX, PPTX, XLSX) must start with PK\x03\x04
+    elif fn_lower.endswith((".docx", ".pptx", ".xlsx")):
+        if not content.startswith(b"PK\x03\x04"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"File '{filename}' declared as an Office document but is not a valid zip archive."
+            )
+
+    # 3. Legacy Office documents (DOC, PPT, XLS) must start with OLE2 header or PK\x03\x04
+    elif fn_lower.endswith((".doc", ".ppt", ".xls")):
+        OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+        if not (content.startswith(OLE2_MAGIC) or content.startswith(b"PK\x03\x04")):
+            raise HTTPException(
+                status_code=400,
+                detail=f"File '{filename}' does not match expected OLE2/Compound binary document format."
+            )
+
+    # 4. Text and tabular formats (CSV, TXT, MD) must not contain binary null bytes
+    elif fn_lower.endswith((".csv", ".txt", ".md")):
+        if b"\x00" in content[:8192]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File '{filename}' declared as text but contains binary/null bytes (possible disguised executable)."
+            )
+
 @router.post("/upload")
 async def upload_chat(
     background_tasks: BackgroundTasks,
@@ -169,6 +209,8 @@ async def upload_chat(
                 status_code=413,
                 detail=f"File '{file.filename}' ({len(content) / (1024 * 1024):.1f} MB) exceeds maximum upload limit of {settings.max_upload_mb} MB."
             )
+        # SEC-03: Validate file header magic bytes against spoofing
+        validate_file_magic_bytes(file.filename, content)
         # Immediate zip-bomb check for any zip-based format or zip-magic payload
         if file.filename.lower().endswith(('.docx', '.pptx', '.xlsx')) or content.startswith(b"PK\x03\x04"):
             validate_zip_archive(content, file_type=file.filename)

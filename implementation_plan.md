@@ -32,28 +32,13 @@
 - Status: Fixed & committed (`e98b91d`).
 - Verified: `SimpleBM25` tokenization and Robertson-Spärck Jones scoring offloaded to worker threads via `run_in_threadpool`; unblocked event loop verified.
 
-### Item 8: PERF-01 - Mega-Column Database Serialization Over-Fetching & Parser Threadpool Offloading (ACTIVE)
-- **Goal**:
-  1. Eliminate mega-column over-fetching in `load_chats`, `get_chat`, and `delete_chat` by applying SQLAlchemy `load_only` and `defer` on heavy columns (`raw_text`, `chunks_json`, `table_data_json`).
-  2. Prevent transferring 20–75 MB of unneeded document text across the database wire during sidebar listing (`GET /chats`) or message authorization.
-  3. Offload remaining synchronous CPU parsers (`.xlsx`, `.docx`, `.pptx`, `.csv`, `.txt`) in `parser_service.py` to worker threads via `run_in_threadpool`.
-- **Proposed Changes**:
-  1. In `backend/app/repositories/chat_repository.py`:
-     - In `load_chats`: Use `load_only(Chat.id, Chat.title, Chat.status, Chat.workspace_type, Chat.user_id, Chat.analysis_results_json, Chat.created_at, Chat.updated_at)` so heavy text and chunk blobs are never fetched from the DB for sidebar/chat lists.
-     - In `get_chat(chat_id, user_id=None, include_heavy: bool = True)`: Support `include_heavy=False` using `defer(Chat.raw_text), defer(Chat.chunks_json), defer(Chat.table_data_json)`.
-     - In `delete_chat`: Use `defer()` so deletion doesn't deserialize heavy columns before deleting.
-  2. In `backend/app/core/dependencies.py`:
-     - In `get_authorized_chat`: Keep default `include_heavy=True` for endpoints that need document context, but provide lightweight authorization for message history or deletion.
-  3. In `backend/app/services/parser_service.py`:
-     - Wrap `extract_docx_pages`, `extract_pptx_pages`, `extract_xlsx_pages`, `extract_csv_pages`, and `_extract_xlsx_internal` in `await run_in_threadpool(...)`.
-  4. In `backend/test_app.py`:
-     - Add unit test verifying that `load_chats` does not fetch heavy mega-columns, and that non-PDF parsers run via threadpool without errors.
-- **Affected Files**:
-  - `backend/app/repositories/chat_repository.py`
-  - `backend/app/services/parser_service.py`
-  - `backend/test_app.py`
-  - `implementation_plan.md`
-- **Verification**: Run `backend/venv/Scripts/python.exe -u backend/test_app.py` and confirm all tests pass.
+### Item 8: PERF-01 - Mega-Column Database Serialization Over-Fetching & Parser Threadpool Offloading (COMPLETED)
+- Status: Fixed & committed (`794d2ba`).
+- Verified: Heavy columns (`raw_text`, `chunks_json`, `table_data_json`) deferred with `raiseload=True`; gzip level 6 compression with LargeBinary storage; duplication removed (NULL for unneeded workspaces); 20MB file cap & 20 docs/user cap enforced; non-PDF parsers wrapped in `run_in_threadpool`.
+
+### Item 9: SEC-03 - File Upload Magic-Bytes Header Sniffing & MIME Validation (COMPLETED)
+- Status: Fixed & verified.
+- Verified: `validate_file_magic_bytes` rejects renamed executables (PE `MZ` headers, ELF binaries), null bytes in text formats, and non-zip Office files with HTTP 400. Both unit and integration tests pass cleanly.
 
 
 
