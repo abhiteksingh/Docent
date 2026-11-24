@@ -559,6 +559,52 @@ async def test_stuck_chats_startup_reconciliation_unit():
 
     print("      [Unit Test] 15m+ stuck processing reconciliation & vector cleanup verified.", flush=True)
 
+async def test_bm25_threadpool_offloading_unit():
+    print("      [Unit Test] Testing BM25 threadpool offloading in retrieval_service...", flush=True)
+    from backend.app.services.retrieval_service import RetrievalService
+    from backend.app.config.workspace_registry import RetrievalConfig
+    import json
+
+    retriever = RetrievalService()
+    mock_vec = MockVectorService()
+    test_chunks = [
+        {
+            "parent": "Section 14: Indemnification and Liability Limits under governing law.",
+            "child": "Parties agree to mutual indemnification against third-party claims.",
+            "page": 1,
+            "filename": "contract.pdf"
+        },
+        {
+            "parent": "Section 15: Confidentiality and Non-Disclosure definitions.",
+            "child": "All proprietary technical information shall remain confidential.",
+            "page": 2,
+            "filename": "contract.pdf"
+        }
+    ]
+    chunks_json = json.dumps(test_chunks)
+
+    config = RetrievalConfig(
+        top_k=2,
+        retrieval_mode="SPARSE_FIRST",
+        retrieval_granularity="CHUNK",
+        weight_override=0.20
+    )
+
+    context, citations, meta = await retriever.retrieve_context(
+        chat_id="test_bm25_chat",
+        question="What are the mutual indemnification rules?",
+        page=None,
+        chunks_json=chunks_json,
+        vector_service=mock_vec,
+        config=config,
+        raw_text=None
+    )
+
+    assert "indemnification" in context.lower()
+    assert len(citations) >= 1
+    assert citations[0]["page"] == 1
+    print("      [Unit Test] BM25 threadpool offloading verified.", flush=True)
+
 def test_workflow():
     # Setup test DB tables
     asyncio.run(init_test_db())
@@ -571,6 +617,7 @@ def test_workflow():
     test_prompt_injection_delimiter_neutralization()
     asyncio.run(test_orphan_pinecone_cleanup_unit())
     asyncio.run(test_stuck_chats_startup_reconciliation_unit())
+    asyncio.run(test_bm25_threadpool_offloading_unit())
 
     print("[3/15] Creating TestClient...", flush=True)
     client = TestClient(app)

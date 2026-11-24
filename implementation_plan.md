@@ -22,15 +22,25 @@
 - Status: Fixed & committed (`7ac9239`).
 - Verified: Removed live URL and anon key from `frontend/src/supabase.js` and `backend/app/config/settings.py`. Zero traces of `scdjadzpripubvwjhobg` remain in repository.
 
-### Item 6: OPS-01 - Dependency Pinning & Free-Tier RAM Guard in `requirements.txt` (ACTIVE)
+### Item 6: OPS-01 - Dependency Pinning & Free-Tier RAM Guard in `requirements.txt` (COMPLETED)
+- Status: Fixed & committed (`0fbb723`).
+- Verified: All 25 production dependencies pinned to exact verified versions in `requirements.txt`; enforced `opencv-python-headless`.
+
+## Active Phase: Phase 1 (Performance & Reliability)
+
+### Item 7: PERF-02 - Offload Synchronous BM25 Regex Tokenization to Threadpool (ACTIVE)
 - **Goal**:
-  1. Pin all 25 Python dependencies in `requirements.txt` to exact versions verified working in Docent.
-  2. Prevent upstream version drift from pulling in `torch` or `transformers` which blow Render's 512MB RAM ceiling.
-  3. Ensure `opencv-python-headless` is used instead of GUI `opencv-python` to prevent Linux container crash on missing `libGL`.
+  1. Offload CPU-heavy `SimpleBM25` regex tokenization and scoring from the main asyncio event loop into a worker thread via `run_in_threadpool`.
+  2. Prevent multi-chunk documents from stalling concurrent user requests, health probes, and SSE streams.
 - **Proposed Changes**:
-  - Update `requirements.txt` with pinned versions matching the verified working environment.
+  1. In `backend/app/services/retrieval_service.py`:
+     - Import `from fastapi.concurrency import run_in_threadpool`.
+     - In `retrieve_context`, wrap `SimpleBM25(child_texts)` and `bm25.search(question, k=config.top_k)` inside an async threadpool execution (`await run_in_threadpool(_compute_bm25, child_texts, question, config.top_k)`).
+  2. In `backend/test_app.py`:
+     - Add unit test verifying that `retrieve_context` uses threadpool offloading and returns accurate BM25 scores without blocking event loop.
 - **Affected Files**:
-  - `requirements.txt`
+  - `backend/app/services/retrieval_service.py`
+  - `backend/test_app.py`
   - `implementation_plan.md`
 - **Verification**: Run `backend/venv/Scripts/python.exe -u backend/test_app.py` and confirm all tests pass.
 
