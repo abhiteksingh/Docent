@@ -48,7 +48,7 @@ async def bg_process_pdf(
     logger.info(f"Background PDF processing started for chat {chat_id}...")
     
     async def _execute_with_repo(repo: SQLAlchemyChatRepository):
-        chat = await repo.get_chat(chat_id)
+        chat = await repo.get_chat(chat_id, include_heavy=False)
         raw_ws = chat.get("workspace_type") if chat else WorkspaceType.GENERAL_WORKSPACE.value
         try:
             wt = WorkspaceType.from_str(raw_ws)
@@ -75,12 +75,18 @@ async def bg_process_pdf(
             return
 
         full_text = "\n".join([page["text"] for page in pages_data])
-        await repo.update_chat_raw_text(chat_id, full_text)
-        if structured_rows is not None:
-            await repo.update_chat_table_data(chat_id, json.dumps(structured_rows))
+        # Step 3: Remove duplication - raw_text stored for INTERVIEW_SIMULATOR (full prompt injection) and CONTRACT_AUDITOR (exact clause quotes without overlap artifacts)
+        raw_text_to_store = full_text if wt in (WorkspaceType.INTERVIEW_SIMULATOR, WorkspaceType.CONTRACT_AUDITOR) else None
+        await repo.update_chat_raw_text(chat_id, raw_text_to_store)
+
+        # table_data_json stored only for SPREADSHEET_ANALYTICS; None for all other workspaces
+        table_data_to_store = json.dumps(structured_rows, separators=(",", ":")) if (wt == WorkspaceType.SPREADSHEET_ANALYTICS and structured_rows is not None) else None
+        await repo.update_chat_table_data(chat_id, table_data_to_store)
 
         chunks = split_parent_child_by_page(pages_data, w_config.ingestion)
-        await repo.update_chat_chunks(chat_id, json.dumps(chunks))
+        # Compact chunk JSON without pretty-printing or superfluous formatting
+        chunks_json_to_store = json.dumps(chunks, separators=(",", ":"))
+        await repo.update_chat_chunks(chat_id, chunks_json_to_store)
         await vector_service.create_index(chat_id, chunks)
         
         # Delegate to modular workspace handler
@@ -145,14 +151,23 @@ async def upload_chat(
                 detail=f"Unsupported file format: {file.filename}. Supported formats are PDF, Word, PowerPoint, Excel, CSV, Text, and Markdown."
             )
 
+    user_id = current_user["user_id"]
+    # Check document cap per user (protect free tier 500 MB budget)
+    user_doc_count = await chat_repo.count_user_chats(user_id)
+    if user_doc_count >= settings.max_docs_per_user:
+        raise HTTPException(
+            status_code=400,
+            detail=f"User document limit of {settings.max_docs_per_user} reached. Please delete old chats before uploading new documents."
+        )
+
     file_payloads = []
-    MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB max per file
+    max_upload_bytes = settings.max_upload_mb * 1024 * 1024
     for file in files:
         content = await file.read()
-        if len(content) > MAX_FILE_SIZE_BYTES:
+        if len(content) > max_upload_bytes:
             raise HTTPException(
-                status_code=400,
-                detail=f"File '{file.filename}' exceeds maximum allowed size of 25MB."
+                status_code=413,
+                detail=f"File '{file.filename}' ({len(content) / (1024 * 1024):.1f} MB) exceeds maximum upload limit of {settings.max_upload_mb} MB."
             )
         # Immediate zip-bomb check for any zip-based format or zip-magic payload
         if file.filename.lower().endswith(('.docx', '.pptx', '.xlsx')) or content.startswith(b"PK\x03\x04"):
@@ -169,7 +184,6 @@ async def upload_chat(
         )
 
     title = files[0].filename
-    user_id = current_user["user_id"]
     chat_id = await chat_repo.create_chat(title, workspace_type=wt.value, user_id=user_id)
 
     background_tasks.add_task(

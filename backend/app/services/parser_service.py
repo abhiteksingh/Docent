@@ -187,39 +187,40 @@ def _extract_xlsx_internal(content_bytes: bytes) -> tuple[list[dict], list[dict]
                 if not any(v is not None for v in row):
                     continue
                 total_file_rows += 1
-                if total_rows_read < MAX_TOTAL_ROWS:
-                    cell_strs = []
-                    row_dict = {"_row_num": row_idx}
-                    for h_idx, h in enumerate(headers):
-                        if h_idx < len(row):
-                            v = row[h_idx]
-                            if v is not None:
-                                if isinstance(v, (datetime, date)):
-                                    if hasattr(v, "time") and v.time() == time.min:
-                                        str_val = v.strftime("%Y-%m-%d")
-                                    elif isinstance(v, date) and not isinstance(v, datetime):
-                                        str_val = v.isoformat()
-                                    else:
-                                        str_val = v.isoformat()
-                                elif hasattr(v, "isoformat"):
+                if total_rows_read >= MAX_TOTAL_ROWS:
+                    break
+                cell_strs = []
+                row_dict = {"_row_num": row_idx}
+                for h_idx, h in enumerate(headers):
+                    if h_idx < len(row):
+                        v = row[h_idx]
+                        if v is not None:
+                            if isinstance(v, (datetime, date)):
+                                if hasattr(v, "time") and v.time() == time.min:
+                                    str_val = v.strftime("%Y-%m-%d")
+                                elif isinstance(v, date) and not isinstance(v, datetime):
                                     str_val = v.isoformat()
-                                elif isinstance(v, float) and v.is_integer():
-                                    str_val = str(int(v))
                                 else:
-                                    str_val = str(v).strip()
-                                if str_val:
-                                    cell_strs.append(f"{h}: {str_val}")
-                                row_dict[h] = str_val
+                                    str_val = v.isoformat()
+                            elif hasattr(v, "isoformat"):
+                                str_val = v.isoformat()
+                            elif isinstance(v, float) and v.is_integer():
+                                str_val = str(int(v))
                             else:
-                                row_dict[h] = None
+                                str_val = str(v).strip()
+                            if str_val:
+                                cell_strs.append(f"{h}: {str_val}")
+                            row_dict[h] = str_val
                         else:
                             row_dict[h] = None
-                    if cell_strs:
-                        serialized_rows.append(f"{sheet_prefix}{row_idx}] " + " | ".join(cell_strs))
                     else:
-                        serialized_rows.append(f"{sheet_prefix}{row_idx}] [Empty Row]")
-                    structured_rows.append(row_dict)
-                    total_rows_read += 1
+                        row_dict[h] = None
+                if cell_strs:
+                    serialized_rows.append(f"{sheet_prefix}{row_idx}] " + " | ".join(cell_strs))
+                else:
+                    serialized_rows.append(f"{sheet_prefix}{row_idx}] [Empty Row]")
+                structured_rows.append(row_dict)
+                total_rows_read += 1
 
         wb.close()
 
@@ -376,16 +377,16 @@ async def extract_file_text(files: list[tuple[str, bytes]]) -> list[dict]:
                     logger.error(f"Failed to parse PDF {filename}: {pdf_err}")
                     continue
             elif filename.endswith((".docx", ".doc")):
-                pages_data = extract_docx_pages(file_bytes)
+                pages_data = await run_in_threadpool(extract_docx_pages, file_bytes)
             elif filename.endswith((".pptx", ".ppt")):
-                pages_data = extract_pptx_pages(file_bytes)
+                pages_data = await run_in_threadpool(extract_pptx_pages, file_bytes)
             elif filename.endswith((".xlsx", ".xls")):
-                pages_data = extract_xlsx_pages(file_bytes)
+                pages_data = await run_in_threadpool(extract_xlsx_pages, file_bytes)
             elif filename.endswith(".csv"):
-                pages_data = extract_csv_pages(file_bytes)
+                pages_data = await run_in_threadpool(extract_csv_pages, file_bytes)
             else:
                 # Fallback for plain text, markdown, json, extensionless, etc.
-                pages_data = extract_txt_pages(file_bytes)
+                pages_data = await run_in_threadpool(extract_txt_pages, file_bytes)
                 
             for p in pages_data:
                 p["filename"] = display_name
@@ -418,11 +419,11 @@ async def extract_spreadsheet_payload(files: list[tuple[str, bytes]]) -> tuple[l
 
         try:
             if filename.endswith((".xlsx", ".xls")):
-                pages, rows, count = _extract_xlsx_internal(file_bytes)
+                pages, rows, count = await run_in_threadpool(_extract_xlsx_internal, file_bytes)
             elif filename.endswith(".csv"):
-                pages, rows, count = _extract_csv_internal(file_bytes)
+                pages, rows, count = await run_in_threadpool(_extract_csv_internal, file_bytes)
             else:
-                pages = extract_txt_pages(file_bytes)
+                pages = await run_in_threadpool(extract_txt_pages, file_bytes)
                 rows = []
                 count = 0
 

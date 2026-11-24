@@ -1,13 +1,20 @@
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import update
+from sqlalchemy import update, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from typing import List, Dict, Any, Optional
+from sqlalchemy.orm import load_only, defer, undefer
+from typing import List, Dict, Any, Optional, Union
 import uuid
 import json
 
 from backend.app.models.chat_model import Chat
 from backend.app.models.message_model import Message
+from backend.app.services.compression_service import (
+    compress_json,
+    decompress_json,
+    compress_text,
+    decompress_text
+)
 
 class SQLAlchemyChatRepository:
     def __init__(self, session: AsyncSession):
@@ -22,35 +29,53 @@ class SQLAlchemyChatRepository:
         await self.session.commit()
         return chat_id
 
-    async def get_chat(self, chat_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    async def get_chat(self, chat_id: str, user_id: Optional[str] = None, include_heavy: bool = True) -> Optional[Dict[str, Any]]:
         stmt = select(Chat).where(Chat.id == chat_id)
         if user_id is not None:
             stmt = stmt.where(Chat.user_id == user_id)
+        if include_heavy:
+            stmt = stmt.options(undefer(Chat.raw_text), undefer(Chat.chunks_json), undefer(Chat.table_data_json))
+        else:
+            stmt = stmt.options(defer(Chat.raw_text), defer(Chat.chunks_json), defer(Chat.table_data_json))
+
         result = await self.session.execute(stmt)
         chat = result.scalar_one_or_none()
         if not chat:
             return None
+
+        raw_text_val = None
+        chunks_json_val = None
+        table_data_json_val = None
+        if include_heavy:
+            raw_text_val = decompress_text(chat.raw_text)
+            decomp_chunks = decompress_json(chat.chunks_json)
+            chunks_json_val = json.dumps(decomp_chunks, separators=(",", ":")) if decomp_chunks is not None else None
+            decomp_table = decompress_json(chat.table_data_json)
+            table_data_json_val = json.dumps(decomp_table, separators=(",", ":")) if decomp_table is not None else None
+
+            # Reconstruct raw_text on the fly if not stored in DB (STEP 3 duplication removal)
+            if raw_text_val is None and decomp_chunks and isinstance(decomp_chunks, list):
+                raw_text_val = "\n".join([
+                    c.get("parent") or c.get("child") or c.get("text") or ""
+                    for c in decomp_chunks
+                    if isinstance(c, dict)
+                ])
+
         return {
             "chat_id": chat.id,
             "title": chat.title,
             "status": chat.status,
             "user_id": chat.user_id,
-            "raw_text": chat.raw_text,
-            "chunks_json": chat.chunks_json,
+            "raw_text": raw_text_val,
+            "chunks_json": chunks_json_val,
             "workspace_type": chat.workspace_type,
             "analysis_results_json": chat.analysis_results_json,
-            "table_data_json": chat.table_data_json,
+            "table_data_json": table_data_json_val,
             "created_at": chat.created_at.isoformat() if getattr(chat, "created_at", None) else None,
             "updated_at": chat.updated_at.isoformat() if getattr(chat, "updated_at", None) else None
         }
 
     async def reconcile_stuck_processing_chats(self, max_age_minutes: int = 15, vector_service: Optional[Any] = None) -> List[str]:
-        """
-        Reconciles any chats stuck in 'processing' state older than max_age_minutes
-        (e.g., due to ungraceful worker termination, container restart, OOM),
-        purges their Pinecone vector namespaces, and marks them as 'failed'.
-        Returns list of reconciled chat_ids.
-        """
         threshold = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
         stmt = select(Chat).where(Chat.status == "processing", Chat.created_at <= threshold)
         result = await self.session.execute(stmt)
@@ -65,7 +90,6 @@ class SQLAlchemyChatRepository:
                 try:
                     await vector_service.delete_index(chat.id)
                 except Exception:
-                    # Never let vector cleanup error abort startup reconciliation
                     pass
 
         if reconciled_ids:
@@ -75,7 +99,16 @@ class SQLAlchemyChatRepository:
     async def load_chats(self, user_id: str, workspace_type: Optional[str] = None) -> List[Dict[str, Any]]:
         if not user_id:
             raise ValueError("user_id is strictly required to load chats.")
-        stmt = select(Chat).where(Chat.user_id == user_id)
+        stmt = (
+            select(Chat)
+            .options(
+                load_only(
+                    Chat.id, Chat.title, Chat.status, Chat.workspace_type,
+                    Chat.user_id, Chat.analysis_results_json, Chat.created_at, Chat.updated_at
+                )
+            )
+            .where(Chat.user_id == user_id)
+        )
         if workspace_type:
             stmt = stmt.where(Chat.workspace_type == workspace_type)
         result = await self.session.execute(stmt)
@@ -85,12 +118,31 @@ class SQLAlchemyChatRepository:
     async def delete_chat(self, chat_id: str, user_id: str) -> None:
         if not user_id:
             raise ValueError("user_id is strictly required to delete a chat.")
-        stmt = select(Chat).where(Chat.id == chat_id, Chat.user_id == user_id)
+        stmt = delete(Chat).where(Chat.id == chat_id, Chat.user_id == user_id)
+        await self.session.execute(stmt)
+        await self.session.commit()
+
+    async def count_user_chats(self, user_id: str) -> int:
+        stmt = select(func.count(Chat.id)).where(Chat.user_id == user_id)
         result = await self.session.execute(stmt)
-        chat = result.scalar_one_or_none()
-        if chat:
-            await self.session.delete(chat)
+        return result.scalar() or 0
+
+    async def cleanup_expired_chats(self, ttl_days: int = 30, vector_service: Optional[Any] = None) -> int:
+        threshold = datetime.now(timezone.utc) - timedelta(days=ttl_days)
+        stmt = select(Chat.id).where(Chat.created_at <= threshold)
+        result = await self.session.execute(stmt)
+        expired_ids = result.scalars().all()
+        for cid in expired_ids:
+            if vector_service:
+                try:
+                    await vector_service.delete_index(cid)
+                except Exception:
+                    pass
+        if expired_ids:
+            del_stmt = delete(Chat).where(Chat.id.in_(expired_ids))
+            await self.session.execute(del_stmt)
             await self.session.commit()
+        return len(expired_ids)
  
     async def update_chat_status(self, chat_id: str, status: str) -> None:
         stmt = select(Chat).where(Chat.id == chat_id)
@@ -98,22 +150,29 @@ class SQLAlchemyChatRepository:
         chat = result.scalar_one_or_none()
         if chat:
             chat.status = status
+            chat.updated_at = datetime.now(timezone.utc)
             await self.session.commit()
  
-    async def update_chat_raw_text(self, chat_id: str, raw_text: str) -> None:
+    async def update_chat_raw_text(self, chat_id: str, raw_text: Optional[str]) -> None:
         stmt = select(Chat).where(Chat.id == chat_id)
         result = await self.session.execute(stmt)
         chat = result.scalar_one_or_none()
         if chat:
-            chat.raw_text = raw_text
+            chat.raw_text = compress_text(raw_text) if raw_text else None
+            chat.updated_at = datetime.now(timezone.utc)
             await self.session.commit()
 
-    async def update_chat_chunks(self, chat_id: str, chunks_json: str) -> None:
+    async def update_chat_chunks(self, chat_id: str, chunks_data: Optional[Union[str, List[dict]]]) -> None:
         stmt = select(Chat).where(Chat.id == chat_id)
         result = await self.session.execute(stmt)
         chat = result.scalar_one_or_none()
         if chat:
-            chat.chunks_json = chunks_json
+            if isinstance(chunks_data, str):
+                chunks_obj = json.loads(chunks_data)
+            else:
+                chunks_obj = chunks_data
+            chat.chunks_json = compress_json(chunks_obj) if chunks_obj else None
+            chat.updated_at = datetime.now(timezone.utc)
             await self.session.commit()
 
     async def update_chat_analysis_results(self, chat_id: str, analysis_results_json: str) -> None:
@@ -122,14 +181,20 @@ class SQLAlchemyChatRepository:
         chat = result.scalar_one_or_none()
         if chat:
             chat.analysis_results_json = analysis_results_json
+            chat.updated_at = datetime.now(timezone.utc)
             await self.session.commit()
 
-    async def update_chat_table_data(self, chat_id: str, table_data_json: str) -> None:
+    async def update_chat_table_data(self, chat_id: str, table_data: Optional[Union[str, List[dict]]]) -> None:
         stmt = select(Chat).where(Chat.id == chat_id)
         result = await self.session.execute(stmt)
         chat = result.scalar_one_or_none()
         if chat:
-            chat.table_data_json = table_data_json
+            if isinstance(table_data, str):
+                table_obj = json.loads(table_data)
+            else:
+                table_obj = table_data
+            chat.table_data_json = compress_json(table_obj) if table_obj else None
+            chat.updated_at = datetime.now(timezone.utc)
             await self.session.commit()
 
     async def save_message(
