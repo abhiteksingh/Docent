@@ -2,8 +2,7 @@ from enum import Enum
 from typing import Optional
 
 class WorkspaceType(str, Enum):
-    GENERAL = "general"
-    CHAT = "chat"
+    GENERAL_WORKSPACE = "general-workspace"
     CONTRACT_AUDITOR = "contract-auditor"
     SPACED_LEARNING = "spaced-learning"
     SPREADSHEET_ANALYTICS = "spreadsheet-analytics"
@@ -11,17 +10,14 @@ class WorkspaceType(str, Enum):
 
     @classmethod
     def from_str(cls, value: Optional[str]) -> "WorkspaceType":
-        alias_map = {
-            "audit": cls.CONTRACT_AUDITOR,
-            "contract-auditor": cls.CONTRACT_AUDITOR,
-            "study": cls.SPACED_LEARNING,
-            "spaced-learning": cls.SPACED_LEARNING,
-            "insight": cls.SPREADSHEET_ANALYTICS,
-            "spreadsheet-analytics": cls.SPREADSHEET_ANALYTICS,
-            "career": cls.INTERVIEW_SIMULATOR,
-            "interview-simulator": cls.INTERVIEW_SIMULATOR,
-            "general": cls.GENERAL,
-            "chat": cls.CHAT,
-        }
-        val_clean = (value or "chat").strip().lower()
-        return alias_map.get(val_clean, cls.CHAT)
+        if not value or not isinstance(value, str):
+            raise ValueError(
+                f"workspace_type is required. Valid options: {[e.value for e in cls]}"
+            )
+        val_clean = value.strip().lower()
+        try:
+            return cls(val_clean)
+        except ValueError:
+            raise ValueError(
+                f"Unknown workspace_type: '{value}'. Valid options: {[e.value for e in cls]}"
+            )

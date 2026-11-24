@@ -2,11 +2,10 @@ import { useState, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 import UploadZone from '../../components/UploadZone';
 import MessageList from '../../components/MessageList';
-import ConceptGraph3D from '../../components/ConceptGraph3D';
 import InterviewSimulatorSideBar from './InterviewSimulatorSideBar';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE from '../../api';
-import InfoTooltip from '../../components/InfoTooltip';
+import API_BASE, { authFetch } from '../../api';
+import { streamChat } from '../../stream';
 
 function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
   const [question, setQuestion] = useState("");
@@ -86,7 +85,7 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
         formData.append("files", file);
       });
 
-      const response = await fetch(`${API_BASE}/upload?workspace_type=interview-simulator`, {
+      const response = await authFetch(`${API_BASE}/upload?workspace_type=interview-simulator`, {
         method: "POST",
         body: formData
       });
@@ -132,90 +131,80 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
     }
   });
 
+  const executeInterviewChat = async (questionToSend, pageFilter = null) => {
+    if (!questionToSend || chatLoading || isProcessing) return;
+    setChatLoading(true);
+
+    setMessages(prev => [
+      ...prev,
+      { role: "user", content: questionToSend },
+      { role: "assistant", content: "", citations: [] }
+    ]);
+
+    await streamChat({
+      chatId,
+      question: questionToSend,
+      page: pageFilter,
+      workspaceType: "interview-simulator",
+      onToken: (token) => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              content: updated[lastIdx].content + token
+            };
+          }
+          return updated;
+        });
+      },
+      onCitations: (citations) => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              citations,
+              sources: citations.map(c => c.filename)
+            };
+          }
+          return updated;
+        });
+      },
+      onAnalysis: (data) => {
+        if (data.cv_analysis) setCvAnalysis(data.cv_analysis);
+        if (data.star_feedback) setStarFeedback(data.star_feedback);
+        if (data.consistency_flags) setConsistencyFlags(data.consistency_flags);
+        if (data.scores_history) setScoresHistory(data.scores_history);
+      },
+      onError: (err) => {
+        console.error("Interview simulator streaming error:", err);
+      },
+      onDone: () => {
+        setChatLoading(false);
+      }
+    });
+  };
+
   const handleChatSubmit = async (e) => {
     if (e) e.preventDefault();
     if (!question.trim() || chatLoading || isProcessing) return;
 
     const questionToSend = question.trim();
     setQuestion("");
-    setChatLoading(true);
-
     const pageFilter = contextChip ? contextChip.page : null;
     setContextChip(null);
 
-    try {
-      setMessages(prev => [...prev, { role: "user", content: questionToSend }]);
-
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: questionToSend,
-          page: pageFilter,
-          workspace_type: "interview-simulator"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-
-      if (data.cv_analysis) setCvAnalysis(data.cv_analysis);
-      if (data.star_feedback) setStarFeedback(data.star_feedback);
-      if (data.consistency_flags) setConsistencyFlags(data.consistency_flags);
-      if (data.scores_history) setScoresHistory(data.scores_history);
-    } catch (err) {
-      console.error(err);
-    }
-    finally {
-      setChatLoading(false);
-    }
+    await executeInterviewChat(questionToSend, pageFilter);
   };
 
   const handlePromptClick = async (promptText) => {
     if (!promptText || chatLoading || isProcessing) return;
     setQuestion("");
-    setChatLoading(true);
     setContextChip(null);
-
-    try {
-      setMessages(prev => [...prev, { role: "user", content: promptText }]);
-
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: promptText,
-          page: null,
-          workspace_type: "interview-simulator"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-
-      if (data.cv_analysis) setCvAnalysis(data.cv_analysis);
-      if (data.star_feedback) setStarFeedback(data.star_feedback);
-      if (data.consistency_flags) setConsistencyFlags(data.consistency_flags);
-      if (data.scores_history) setScoresHistory(data.scores_history);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setChatLoading(false);
-    }
+    await executeInterviewChat(promptText);
   };
 
   const handleDragOver = (e) => {
@@ -364,7 +353,6 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
                   <div className="flex items-center justify-between border-b border-[#2D251D] pb-3 shrink-0">
                     <h4 className="text-[10px] font-bold text-[#FFB04C] tracking-widest uppercase flex items-center gap-1">
                       <span>JOB DESCRIPTION MATCHER</span>
-                      <InfoTooltip text="Paste a target job description to match against your uploaded CV and identify qualifications gaps." />
                     </h4>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
@@ -389,7 +377,6 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
                   <div className="flex items-center justify-between border-b border-[#2D251D] pb-3 shrink-0">
                     <h4 className="text-[10px] font-bold text-[#FFB04C] tracking-widest uppercase flex items-center gap-1">
                       <span>CV DECK ANALYSIS & GAPS</span>
-                      <InfoTooltip text="Evaluates candidate resume strengths, missing technical requirements, and vague claims." />
                     </h4>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
@@ -439,7 +426,6 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
                   <div className="flex items-center justify-between border-b border-[#2D251D] pb-3 shrink-0">
                     <h4 className="text-[10px] font-bold text-[#FFB04C] tracking-widest uppercase flex items-center gap-1">
                       <span>STAR COACHING LOG</span>
-                      <InfoTooltip text="Evaluates Situation, Task, Action, and Result formatting for behavioral interview answers." />
                     </h4>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
@@ -470,7 +456,6 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
                   <div className="flex items-center justify-between border-b border-[#2D251D] pb-3 shrink-0">
                     <h4 className="text-[10px] font-bold text-[#FFB04C] tracking-widest uppercase flex items-center gap-1">
                       <span>INTERVIEW COMPETENCIES</span>
-                      <InfoTooltip text="Tracks performance metrics across communication clarity, technical depth, and STAR structure." />
                     </h4>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>

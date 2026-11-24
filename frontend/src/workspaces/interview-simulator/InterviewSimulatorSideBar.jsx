@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import API_BASE from '../../api';
-import InfoTooltip from '../../components/InfoTooltip';
+import API_BASE, { authFetch } from '../../api';
 
 const capitalizeTitle = (str = "") => {
   if (!str) return "Resume";
@@ -11,7 +10,7 @@ function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMess
   useEffect(() => {
     async function fetchChats() {
       try {
-        const response = await fetch(`${API_BASE}/chats?workspace_type=interview-simulator`);
+        const response = await authFetch(`${API_BASE}/chats?workspace_type=interview-simulator`);
         if (response.ok) {
           const data = await response.json();
           setChats(data.chats);
@@ -26,7 +25,7 @@ function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMess
   const handleChatSelect = async (selectedId) => {
     try {
       setChatId(selectedId);
-      const response = await fetch(`${API_BASE}/messages`, {
+      const response = await authFetch(`${API_BASE}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: selectedId })
@@ -48,7 +47,7 @@ function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMess
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await fetch(`${API_BASE}/delete`, {
+      await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
@@ -121,7 +120,6 @@ function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMess
                   <div className="flex justify-between items-center border-b border-[#2D251D] pb-1.5">
                     <span className="text-[8px] font-bold text-[#9A958F] uppercase flex items-center gap-1">
                       <span>ATS STRUCTURE SCORE</span>
-                      <InfoTooltip text="Evaluates resume formatting. Flags hidden tables, non-standard text encodings, and missing contact information that can cause resume screening systems to reject your CV." />
                     </span>
                     <span className={`text-[10px] font-bold ${atsChecklist.score >= 70 ? 'text-green-500' : 'text-red-500'}`}>{atsChecklist.score}/100</span>
                   </div>

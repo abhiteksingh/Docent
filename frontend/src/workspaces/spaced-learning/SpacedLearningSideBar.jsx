@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import API_BASE from '../../api';
-import InfoTooltip from '../../components/InfoTooltip';
+import API_BASE, { authFetch } from '../../api';
 
 const capitalizeFirst = (str) => {
   if (!str) return "";
@@ -9,18 +8,46 @@ const capitalizeFirst = (str) => {
 
 const formatDocTitle = (title = "") => {
   if (!title) return "Document";
-  const capitalized = capitalizeFirst(title);
-  if (/\.[a-zA-Z0-9]+$/.test(capitalized)) {
-    return capitalized;
+  return capitalizeFirst(title);
+};
+
+const getDocumentTypeBadge = (title = "", chunksJson = null) => {
+  let filename = title || "";
+  if (chunksJson) {
+    try {
+      const chunks = JSON.parse(chunksJson);
+      if (Array.isArray(chunks) && chunks.length > 0 && chunks[0].filename) {
+        filename = chunks[0].filename;
+      }
+    } catch (e) {}
   }
-  return `${capitalized}.pdf`;
+  const ext = filename.split('.').pop()?.toLowerCase();
+  switch (ext) {
+    case "pdf":
+      return { label: "PDF TEXTBOOK", icon: "📚" };
+    case "pptx":
+    case "ppt":
+      return { label: "LECTURE SLIDES", icon: "📊" };
+    case "docx":
+    case "doc":
+      return { label: "STUDY GUIDE (DOCX)", icon: "📄" };
+    case "xlsx":
+    case "xls":
+    case "csv":
+      return { label: "SPREADSHEET DATA", icon: "📈" };
+    case "txt":
+    case "md":
+      return { label: "COURSE NOTES", icon: "📝" };
+    default:
+      return { label: "STUDY MATERIAL", icon: "🎓" };
+  }
 };
 
 function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages, onNavigateHome, onDrop }) {
   useEffect(() => {
     async function fetchChats() {
       try {
-        const response = await fetch(`${API_BASE}/chats?workspace_type=spaced-learning`);
+        const response = await authFetch(`${API_BASE}/chats?workspace_type=spaced-learning`);
         if (response.ok) {
           const data = await response.json();
           setChats(data.chats);
@@ -35,7 +62,7 @@ function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages
   const handleChatSelect = async (selectedId) => {
     try {
       setChatId(selectedId);
-      const response = await fetch(`${API_BASE}/messages`, {
+      const response = await authFetch(`${API_BASE}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: selectedId })
@@ -57,7 +84,7 @@ function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await fetch(`${API_BASE}/delete`, {
+      await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
@@ -80,6 +107,7 @@ function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages
   };
 
   const activeChat = chats.find(c => c.chat_id === chatId);
+  const docBadge = activeChat ? getDocumentTypeBadge(activeChat.title, activeChat.chunks_json) : null;
 
   // Group flashcards by chapter to derive status
   let flashcards = [];
@@ -128,14 +156,14 @@ function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages
 
       <div className="flex-1 flex flex-col gap-4 overflow-hidden">
         <div className="flex flex-col gap-3 font-sans">
-          <h3 className="text-[10px] font-bold text-[#8E8D88] tracking-widest uppercase">TEXT BOOKS</h3>
+          <h3 className="text-[10px] font-bold text-[#8E8D88] tracking-widest uppercase">ACTIVE DOCUMENT</h3>
           {activeChat ? (
             <div className="bg-white border border-[#EBE8E2] rounded-[15px] p-4 flex flex-col gap-3 shadow-sm text-left">
               <div className="flex items-start gap-3">
-                <span className="text-sm mt-0.5 select-none">🎓</span>
+                <span className="text-sm mt-0.5 select-none">{docBadge?.icon || "🎓"}</span>
                 <div className="min-w-0 flex-1 text-left">
-                  <p className="text-xs text-zinc-900 font-bold truncate">{formatDocTitle(activeChat.title)}</p>
-                  <p className="text-[9px] text-[#8E8D88] mt-0.5 font-mono">LECTURE SLIDES</p>
+                  <p className="text-xs text-zinc-900 font-bold truncate" title={activeChat.title}>{formatDocTitle(activeChat.title)}</p>
+                  <p className="text-[9px] text-[#8E8D88] mt-0.5 font-mono font-semibold tracking-wider">{docBadge?.label || "DOCUMENT"}</p>
                 </div>
               </div>
 
@@ -144,7 +172,6 @@ function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages
                 <div className="border-t border-[#EBE8E2] pt-3 mt-1 flex flex-col gap-2 font-sans">
                   <span className="text-[9px] font-bold text-[#8E8D88] uppercase tracking-wider flex items-center gap-1">
                     <span>CHAPTER WORKBOOK</span>
-                    <InfoTooltip text="Parsed chapters indexed by topic. Automatically marked as Mastered or Needs Review based on your recall responses." isLight={true} />
                   </span>
                   <div className="relative">
                     <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-zinc-200" style={{ scrollbarWidth: 'thin' }}>

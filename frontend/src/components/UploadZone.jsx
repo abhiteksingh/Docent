@@ -12,19 +12,19 @@ function UploadZone({ uploading, getInputProps, getRootProps }) {
         {uploading ? (
           <div className="space-y-1.5">
             <h3 className="font-display text-lg font-medium text-white">
-              Processing PDF...
+              Processing document...
             </h3>
             <p className="text-xs text-[#9A9A9A] font-body leading-relaxed">
-              Summarizing and indexing document
+              Summarizing and indexing document chunks
             </p>
           </div>
         ) : (
           <div className="space-y-1.5">
             <h3 className="font-display text-lg font-medium text-white">
-              Drop PDF here
+              Drop document here
             </h3>
             <p className="text-xs text-[#9A9A9A] font-body leading-relaxed">
-              Click or drag your document to start asking
+              Upload PDF, Word (.docx), Slides (.pptx), Sheets (.xlsx, .csv), or text
             </p>
           </div>
         )}

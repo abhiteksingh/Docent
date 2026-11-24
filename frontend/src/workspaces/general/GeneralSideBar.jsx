@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import API_BASE from '../../api';
+import API_BASE, { authFetch } from '../../api';
 
 const capitalizeTitle = (str = "") => {
   if (!str) return "Document";
@@ -20,7 +20,7 @@ function GeneralSideBar({ chats, chatId, setChats, setChatId, setMessages, onNav
   useEffect(() => {
     async function fetchChats() {
       try {
-        const response = await fetch(`${API_BASE}/chats?workspace_type=chat`);
+        const response = await authFetch(`${API_BASE}/chats?workspace_type=chat`);
         if (response.ok) {
           const data = await response.json();
           setChats(data.chats);
@@ -35,7 +35,7 @@ function GeneralSideBar({ chats, chatId, setChats, setChatId, setMessages, onNav
   const handleChatSelect = async (selectedId) => {
     try {
       setChatId(selectedId);
-      const response = await fetch(`${API_BASE}/messages`, {
+      const response = await authFetch(`${API_BASE}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: selectedId })
@@ -57,7 +57,7 @@ function GeneralSideBar({ chats, chatId, setChats, setChatId, setMessages, onNav
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await fetch(`${API_BASE}/delete`, {
+      await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })

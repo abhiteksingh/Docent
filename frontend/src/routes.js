@@ -1,6 +1,6 @@
 export const ROUTES = {
     LANDING:   { name: "landing",               path: "/" },
-    CHAT:      { name: "chat",                  path: "/chat" },
+    CHAT:      { name: "general-workspace",     path: "/chat" },
     LEARNING:  { name: "spaced-learning",       path: "/workspace/spaced-learning" },
     AUDITOR:   { name: "contract-auditor",      path: "/workspace/contract-auditor" },
     ANALYTICS: { name: "spreadsheet-analytics", path: "/workspace/spreadsheet-analytics" },

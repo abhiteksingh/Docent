@@ -5,7 +5,8 @@ import MessageList from '../../components/MessageList';
 import GeneralSideBar from './GeneralSideBar';
 import EntityExtractorClipboard from './EntityExtractorClipboard';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE from '../../api';
+import API_BASE, { authFetch } from '../../api';
+import { streamChat } from '../../stream';
 
 function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
   const [question, setQuestion] = useState("");
@@ -59,7 +60,7 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
   const persistClipboard = async (newItems) => {
     if (!chatId) return;
     try {
-      await fetch(`${API_BASE}/chats/${chatId}/clipboard`, {
+      await authFetch(`${API_BASE}/chats/${chatId}/clipboard`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ items: newItems })
@@ -103,7 +104,7 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
         formData.append("files", file);
       });
 
-      const response = await fetch(`${API_BASE}/upload?workspace_type=chat`, {
+      const response = await authFetch(`${API_BASE}/upload?workspace_type=chat`, {
         method: "POST",
         body: formData
       });
@@ -160,34 +161,55 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
     const pageFilter = contextChip ? contextChip.page : null;
     setContextChip(null);
 
-    try {
-      setMessages(prev => [...prev, { role: "user", content: questionToSend }]);
+    // Append user message and empty assistant placeholder
+    setMessages(prev => [
+      ...prev,
+      { role: "user", content: questionToSend },
+      { role: "assistant", content: "", citations: [] }
+    ]);
 
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: questionToSend,
-          page: pageFilter,
-          workspace_type: "chat"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-    } catch (err) {
-      console.error(err);
-    }
-    finally {
-      setChatLoading(false);
-    }
+    await streamChat(
+      {
+        chat_id: chatId,
+        question: questionToSend,
+        page: pageFilter,
+        workspace_type: "general-workspace"
+      },
+      {
+        onToken: (token) => {
+          setMessages(prev => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                content: updated[lastIdx].content + token
+              };
+            }
+            return updated;
+          });
+        },
+        onCitations: (citations) => {
+          setMessages(prev => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                citations: citations
+              };
+            }
+            return updated;
+          });
+        },
+        onError: (errMsg) => {
+          setError(errMsg);
+        },
+        onDone: () => {
+          setChatLoading(false);
+        }
+      }
+    );
   };
 
   const handleSuggestionClick = async (suggestionText) => {
@@ -196,33 +218,54 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
     setChatLoading(true);
     setContextChip(null);
 
-    try {
-      setMessages(prev => [...prev, { role: "user", content: suggestionText }]);
+    setMessages(prev => [
+      ...prev,
+      { role: "user", content: suggestionText },
+      { role: "assistant", content: "", citations: [] }
+    ]);
 
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: suggestionText,
-          page: null,
-          workspace_type: "chat"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setChatLoading(false);
-    }
+    await streamChat(
+      {
+        chat_id: chatId,
+        question: suggestionText,
+        page: null,
+        workspace_type: "general-workspace"
+      },
+      {
+        onToken: (token) => {
+          setMessages(prev => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                content: updated[lastIdx].content + token
+              };
+            }
+            return updated;
+          });
+        },
+        onCitations: (citations) => {
+          setMessages(prev => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                citations: citations
+              };
+            }
+            return updated;
+          });
+        },
+        onError: (errMsg) => {
+          setError(errMsg);
+        },
+        onDone: () => {
+          setChatLoading(false);
+        }
+      }
+    );
   };
 
   const handleDragOver = (e) => {

@@ -8,6 +8,8 @@ from backend.app.workspaces.registry import get_workspace
 class State(TypedDict):
     chat_id: str
     context: str
+    raw_context: Optional[str]
+    search_meta: Optional[dict]
     question: str
     answer: str
     token_count: int

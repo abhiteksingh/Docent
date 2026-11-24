@@ -7,18 +7,14 @@ from backend.app.workspaces.contract_auditor import ContractAuditorWorkspace
 from backend.app.workspaces.interview_simulator import InterviewSimulatorWorkspace
 from backend.app.workspaces.spreadsheet_analytics import SpreadsheetAnalyticsWorkspace
 
-# Registry mapping WorkspaceType to singleton workspace instances
+# Registry mapping the 5 WorkspaceTypes to singleton workspace instances
 _WORKSPACE_REGISTRY: Dict[WorkspaceType, BaseWorkspace] = {
-    WorkspaceType.GENERAL: GeneralChatWorkspace(),
-    WorkspaceType.CHAT: GeneralChatWorkspace(),
-    WorkspaceType.SPACED_LEARNING: SpacedLearningWorkspace(),
+    WorkspaceType.GENERAL_WORKSPACE: GeneralChatWorkspace(),
     WorkspaceType.CONTRACT_AUDITOR: ContractAuditorWorkspace(),
-    WorkspaceType.INTERVIEW_SIMULATOR: InterviewSimulatorWorkspace(),
+    WorkspaceType.SPACED_LEARNING: SpacedLearningWorkspace(),
     WorkspaceType.SPREADSHEET_ANALYTICS: SpreadsheetAnalyticsWorkspace(),
+    WorkspaceType.INTERVIEW_SIMULATOR: InterviewSimulatorWorkspace(),
 }
-
-
-
 
 def register_workspace(ws_type: WorkspaceType, handler: BaseWorkspace) -> None:
     _WORKSPACE_REGISTRY[ws_type] = handler
@@ -26,7 +22,7 @@ def register_workspace(ws_type: WorkspaceType, handler: BaseWorkspace) -> None:
 def get_workspace(workspace_type: Optional[Union[str, WorkspaceType]]) -> Optional[BaseWorkspace]:
     """
     Returns the workspace handler for the given type/alias.
-    If the workspace is not yet registered, returns None to allow phased fallback.
+    Uses WorkspaceType.from_str which normalizes aliases and strictly raises on unknown types.
     """
     if isinstance(workspace_type, WorkspaceType):
         resolved_type = workspace_type

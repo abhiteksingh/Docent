@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import API_BASE from '../../api';
-import InfoTooltip from '../../components/InfoTooltip';
+import API_BASE, { authFetch } from '../../api';
 
 const capitalizeTitle = (str = "") => {
   if (!str) return "Dataset";
@@ -11,7 +10,7 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
   useEffect(() => {
     async function fetchChats() {
       try {
-        const response = await fetch(`${API_BASE}/chats?workspace_type=spreadsheet-analytics`);
+        const response = await authFetch(`${API_BASE}/chats?workspace_type=spreadsheet-analytics`);
         if (response.ok) {
           const data = await response.json();
           setChats(data.chats);
@@ -26,7 +25,7 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
   const handleChatSelect = async (selectedId) => {
     try {
       setChatId(selectedId);
-      const response = await fetch(`${API_BASE}/messages`, {
+      const response = await authFetch(`${API_BASE}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: selectedId })
@@ -48,7 +47,7 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await fetch(`${API_BASE}/delete`, {
+      await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
@@ -123,7 +122,6 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
           <div className="space-y-4 pt-4 border-t border-[#2A2A2A] overflow-y-auto max-h-[350px] pr-1" style={{ scrollbarWidth: 'thin' }}>
             <h3 className="text-[10px] font-bold text-[#3ECF8E] tracking-wider uppercase flex items-center gap-1">
               <span>BUSINESS VARIABLES</span>
-              <InfoTooltip text="Numerical variables parsed from your uploaded spreadsheet. Adjust the sliders to simulate changes in your business model." />
             </h3>
 
             {variables.map((v, idx) => (
@@ -149,7 +147,6 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
               <div className="flex justify-between font-sans items-center">
                 <span className="text-[#8A8A8A] font-bold uppercase flex items-center gap-1">
                   <span>OUTCOME INDEX</span>
-                  <InfoTooltip text="The top-line score computed using the sandbox mathematical formulas." />
                 </span>
                 <span className="text-[#3ECF8E] font-bold text-[12px] font-mono">
                   {outcomeMetric.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}

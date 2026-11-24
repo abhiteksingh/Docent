@@ -2,11 +2,10 @@ import { useState, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 import UploadZone from '../../components/UploadZone';
 import MessageList from '../../components/MessageList';
-import ConceptGraph3D from '../../components/ConceptGraph3D';
 import ContractAuditorSideBar from './ContractAuditorSideBar';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE from '../../api';
-import InfoTooltip from '../../components/InfoTooltip';
+import API_BASE, { authFetch } from '../../api';
+import { streamChat } from '../../stream';
 
 function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
   const [question, setQuestion] = useState("");
@@ -105,7 +104,7 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
         formData.append("files", file);
       });
 
-      const response = await fetch(`${API_BASE}/upload?workspace_type=contract-auditor`, {
+      const response = await authFetch(`${API_BASE}/upload?workspace_type=contract-auditor`, {
         method: "POST",
         body: formData
       });
@@ -138,177 +137,105 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
     }
   });
 
+  const executeAuditorChat = async (questionToSend, pageFilter = null) => {
+    if (!questionToSend || chatLoading || isProcessing) return;
+    setChatLoading(true);
+
+    if (questionToSend.toLowerCase() === "/export" || questionToSend.toLowerCase() === "/report") {
+      setIsExportOpen(true);
+    }
+
+    setMessages(prev => [
+      ...prev,
+      { role: "user", content: questionToSend },
+      { role: "assistant", content: "", citations: [] }
+    ]);
+
+    await streamChat({
+      chatId,
+      question: questionToSend,
+      page: pageFilter,
+      workspaceType: "contract-auditor",
+      onToken: (token) => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const lastIndex = updated.length - 1;
+          if (lastIndex >= 0 && updated[lastIndex].role === "assistant") {
+            updated[lastIndex] = {
+              ...updated[lastIndex],
+              content: updated[lastIndex].content + token
+            };
+          }
+          return updated;
+        });
+      },
+      onCitations: (citations) => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const lastIndex = updated.length - 1;
+          if (lastIndex >= 0 && updated[lastIndex].role === "assistant") {
+            updated[lastIndex] = {
+              ...updated[lastIndex],
+              citations,
+              sources: citations.map(c => c.filename)
+            };
+          }
+          return updated;
+        });
+      },
+      onAnalysis: (data) => {
+        if (data.compliance_score !== undefined && data.compliance_score !== null) {
+          setComplianceScore(data.compliance_score);
+        } else if (questionToSend.toLowerCase().includes("risk") || questionToSend.toLowerCase().includes("indemnity")) {
+          setComplianceScore(prev => Math.max((prev || 70) - 8, 45));
+        }
+        if (data.vulnerabilities && data.vulnerabilities.length > 0) {
+          setVulnerabilities(data.vulnerabilities);
+        }
+        if (data.obligations && data.obligations.length > 0) {
+          setObligations(data.obligations);
+        }
+        if (data.conflicts) {
+          setConflicts(data.conflicts);
+        }
+        if (data.radar_scores) {
+          setRadarScores(data.radar_scores);
+        }
+        if (data.missing_clauses) {
+          setMissingClauses(data.missing_clauses);
+        }
+      },
+      onError: (err) => {
+        console.error("Auditor streaming error:", err);
+      },
+      onDone: () => {
+        setChatLoading(false);
+      }
+    });
+  };
+
   const handleChatSubmit = async (e) => {
     if (e) e.preventDefault();
     if (!question.trim() || chatLoading || isProcessing) return;
 
     const questionToSend = question.trim();
     setQuestion("");
-    setChatLoading(true);
-
     const pageFilter = contextChip ? contextChip.page : null;
     setContextChip(null);
 
-    try {
-      setMessages(prev => [...prev, { role: "user", content: questionToSend }]);
-
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: questionToSend,
-          page: pageFilter,
-          workspace_type: "contract-auditor"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-
-      if (questionToSend.toLowerCase() === "/export" || questionToSend.toLowerCase() === "/report") {
-        setIsExportOpen(true);
-      }
-
-      if (data.compliance_score !== undefined && data.compliance_score !== null) {
-        setComplianceScore(data.compliance_score);
-      } else if (questionToSend.toLowerCase().includes("risk") || questionToSend.toLowerCase().includes("indemnity")) {
-        setComplianceScore(prev => Math.max(prev - 8, 45));
-      }
-      if (data.vulnerabilities && data.vulnerabilities.length > 0) {
-        setVulnerabilities(data.vulnerabilities);
-      }
-      if (data.obligations && data.obligations.length > 0) {
-        setObligations(data.obligations);
-      }
-      if (data.conflicts) {
-        setConflicts(data.conflicts);
-      }
-      if (data.radar_scores) {
-        setRadarScores(data.radar_scores);
-      }
-      if (data.missing_clauses) {
-        setMissingClauses(data.missing_clauses);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setChatLoading(false);
-    }
+    await executeAuditorChat(questionToSend, pageFilter);
   };
 
   const handleRunDeepAudit = async () => {
     if (!chatId || chatLoading || isProcessing) return;
-    setChatLoading(true);
-    try {
-      setMessages(prev => [...prev, { role: "user", content: "/audit" }]);
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: "/audit",
-          page: null,
-          workspace_type: "contract-auditor"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-
-      if (data.compliance_score !== undefined && data.compliance_score !== null) {
-        setComplianceScore(data.compliance_score);
-      }
-      if (data.vulnerabilities && data.vulnerabilities.length > 0) {
-        setVulnerabilities(data.vulnerabilities);
-      }
-      if (data.obligations && data.obligations.length > 0) {
-        setObligations(data.obligations);
-      }
-      if (data.conflicts) {
-        setConflicts(data.conflicts);
-      }
-      if (data.radar_scores) {
-        setRadarScores(data.radar_scores);
-      }
-      if (data.missing_clauses) {
-        setMissingClauses(data.missing_clauses);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setChatLoading(false);
-    }
+    await executeAuditorChat("/audit");
   };
 
   const handlePromptClick = async (promptText) => {
     if (!promptText || chatLoading || isProcessing) return;
     setQuestion("");
-    setChatLoading(true);
     setContextChip(null);
-
-    try {
-      setMessages(prev => [...prev, { role: "user", content: promptText }]);
-
-      const response = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          question: promptText,
-          page: null,
-          workspace_type: "contract-auditor"
-        })
-      });
-
-      const data = await response.json();
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources,
-        token_count: data.token_count,
-        citations: data.citations
-      }]);
-
-      if (promptText.toLowerCase() === "/export" || promptText.toLowerCase() === "/report") {
-        setIsExportOpen(true);
-      }
-
-      if (data.compliance_score !== undefined && data.compliance_score !== null) {
-        setComplianceScore(data.compliance_score);
-      }
-      if (data.vulnerabilities && data.vulnerabilities.length > 0) {
-        setVulnerabilities(data.vulnerabilities);
-      }
-      if (data.obligations && data.obligations.length > 0) {
-        setObligations(data.obligations);
-      }
-      if (data.conflicts) {
-        setConflicts(data.conflicts);
-      }
-      if (data.radar_scores) {
-        setRadarScores(data.radar_scores);
-      }
-      if (data.missing_clauses) {
-        setMissingClauses(data.missing_clauses);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setChatLoading(false);
-    }
+    await executeAuditorChat(promptText);
   };
 
   const handleDragOver = (e) => {
@@ -424,18 +351,17 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
         {/* Smooth Slide-out Drawer Panel next to chat */}
         {chatId && (
           <div 
-            className={`border-r border-[#222] bg-[#0E0E0E] flex flex-col overflow-hidden shrink-0 select-none text-left transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            className={`border-r border-[#222] bg-[#0E0E0E] h-full flex flex-col overflow-hidden shrink-0 select-none text-left transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
               activePanel ? "w-[360px] opacity-100 p-6" : "w-0 opacity-0 p-0 border-r-0 pointer-events-none"
             }`}
           >
           {activePanel && (
-            <div className="w-[312px] flex-grow flex flex-col gap-4 overflow-visible text-xs">
+            <div className="w-[312px] h-full flex-1 flex flex-col gap-4 overflow-hidden min-h-0 text-xs">
               {activePanel === "compliance" && (
-                <div className="flex-grow flex flex-col gap-4 overflow-y-auto pr-1 animate-fade-in" style={{ scrollbarWidth: 'thin' }}>
+                <div className="flex-1 flex flex-col gap-4 overflow-y-auto min-h-0 pr-1 animate-fade-in custom-scrollbar" style={{ scrollbarWidth: 'thin' }}>
                   <div className="flex items-center justify-between border-b border-[#222] pb-3 shrink-0">
                     <h4 className="font-bold text-red-400 tracking-widest text-[9px] uppercase flex items-center gap-1">
                       <span>COMPLIANCE & RISK RADAR</span>
-                      <InfoTooltip text="Overall contract compliance score (0-100). Higher is safer. Click to view detailed 4-axis risk distribution." />
                     </h4>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
@@ -506,11 +432,10 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
               )}
 
               {activePanel === "timeline" && (
-                <div className="flex-grow flex flex-col gap-4 overflow-y-auto pr-1 animate-fade-in" style={{ scrollbarWidth: 'thin' }}>
+                <div className="flex-1 flex flex-col gap-4 overflow-y-auto min-h-0 pr-1 animate-fade-in custom-scrollbar" style={{ scrollbarWidth: 'thin' }}>
                   <div className="flex items-center justify-between border-b border-[#222] pb-3 shrink-0">
                     <h4 className="font-bold text-red-400 tracking-widest text-[9px] uppercase flex items-center gap-1">
                       <span>OBLIGATION TIMELINE</span>
-                      <InfoTooltip text="Key contract dates, notice requirements, and renewal deadlines extracted from the text." />
                     </h4>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
@@ -543,11 +468,10 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
               )}
 
               {activePanel === "conflicts" && (
-                <div className="flex-grow flex flex-col gap-4 overflow-y-auto pr-1 animate-fade-in" style={{ scrollbarWidth: 'thin' }}>
+                <div className="flex-1 flex flex-col gap-4 overflow-y-auto min-h-0 pr-1 animate-fade-in custom-scrollbar" style={{ scrollbarWidth: 'thin' }}>
                   <div className="flex items-center justify-between border-b border-[#222] pb-3 shrink-0">
                     <h4 className="font-bold text-red-400 tracking-widest text-[9px] uppercase flex items-center gap-1">
                       <span>CLAUSE CONFLICTS</span>
-                      <InfoTooltip text="Identifies clauses that contradict each other creating potential legal disputes." />
                     </h4>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
@@ -581,11 +505,10 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
               )}
 
               {activePanel === "redlines" && (
-                <div className="flex-grow flex flex-col gap-4 overflow-y-auto pr-1 animate-fade-in" style={{ scrollbarWidth: 'thin' }}>
+                <div className="flex-1 flex flex-col gap-4 overflow-y-auto min-h-0 pr-1 animate-fade-in custom-scrollbar" style={{ scrollbarWidth: 'thin' }}>
                   <div className="flex items-center justify-between border-b border-[#222] pb-3 shrink-0">
                     <h4 className="font-bold text-red-400 tracking-widest text-[9px] uppercase flex items-center gap-1">
                       <span>REDLINE RECOMMENDATIONS</span>
-                      <InfoTooltip text="Suggests legal drafts to replace risky terms and match market standard terms." />
                     </h4>
                     <div className="flex items-center gap-2">
                       <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
