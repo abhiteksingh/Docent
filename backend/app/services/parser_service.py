@@ -376,11 +376,11 @@ async def extract_file_text(files: list[tuple[str, bytes]]) -> list[dict]:
                 except Exception as pdf_err:
                     logger.error(f"Failed to parse PDF {filename}: {pdf_err}")
                     continue
-            elif filename.endswith((".docx", ".doc")):
+            elif filename.endswith(".docx"):
                 pages_data = await run_in_threadpool(extract_docx_pages, file_bytes)
-            elif filename.endswith((".pptx", ".ppt")):
+            elif filename.endswith(".pptx"):
                 pages_data = await run_in_threadpool(extract_pptx_pages, file_bytes)
-            elif filename.endswith((".xlsx", ".xls")):
+            elif filename.endswith(".xlsx"):
                 pages_data = await run_in_threadpool(extract_xlsx_pages, file_bytes)
             elif filename.endswith(".csv"):
                 pages_data = await run_in_threadpool(extract_csv_pages, file_bytes)
@@ -418,7 +418,7 @@ async def extract_spreadsheet_payload(files: list[tuple[str, bytes]]) -> tuple[l
         logger.info(f"Ingesting spreadsheet payload: {filename}, size: {len(file_bytes)} bytes")
 
         try:
-            if filename.endswith((".xlsx", ".xls")):
+            if filename.endswith(".xlsx"):
                 pages, rows, count = await run_in_threadpool(_extract_xlsx_internal, file_bytes)
             elif filename.endswith(".csv"):
                 pages, rows, count = await run_in_threadpool(_extract_csv_internal, file_bytes)

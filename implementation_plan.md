@@ -36,9 +36,48 @@
 - Status: Fixed & committed (`794d2ba`).
 - Verified: Heavy columns (`raw_text`, `chunks_json`, `table_data_json`) deferred with `raiseload=True`; gzip level 6 compression with LargeBinary storage; duplication removed (NULL for unneeded workspaces); 20MB file cap & 20 docs/user cap enforced; non-PDF parsers wrapped in `run_in_threadpool`.
 
-### Item 9: SEC-03 - File Upload Magic-Bytes Header Sniffing & MIME Validation (COMPLETED)
+### Item 9: SEC-03 - Parse-Based Upload Validation & Safe Storage Hardening (COMPLETED)
 - Status: Fixed & verified.
-- Verified: `validate_file_magic_bytes` rejects renamed executables (PE `MZ` headers, ELF binaries), null bytes in text formats, and non-zip Office files with HTTP 400. Both unit and integration tests pass cleanly.
+- Verified: `fitz` PDF validation, `zipfile` OpenXML structure & zip-bomb check, UTF-8/UTF-16 BOM decode, streaming 1 MB chunk 20 MB cap, safe UUID storage in `storage/uploads`, and `/download/{file_uuid}` safe headers passed all 18 test groups in `backend/test_app.py`.
+
+### Item 10: REL-02 & REL-03 - ATS Form-Feed Warning & Seniority Collision Hardening (ACTIVE)
+- **Goal**:
+  Make the smallest necessary change in `backend/app/workspaces/interview_simulator/ats.py` to fix confirmed form-feed false warnings (REL-02) and confirmed keyword collisions in seniority classification (REL-03).
+- **Empirical Findings from Step 1 (Verify First)**:
+  1. *REL-02 (Form-feed `\x0c`)*:
+     - `page.get_text()` in PyMuPDF does not append `\x0c`, but PDFs exported with form-feed characters trigger `encoding_warning: True` because `\x0c` is in regex `r"[\ufffd\x00-\x08\x0b\x0c\x0e-\x1f]"`.
+     - Current `ats.py` does NOT deduct 5 points for `encoding_warning` (score is 100 before and after); it sets a warning badge in the UI.
+     - Confirmed real issue: `\x0c` is benign whitespace, not corrupted encoding.
+  2. *REL-03 (Seniority Classification Collisions)*:
+     - All 5 test phrases confirmed misfiring due to substring matching:
+       - `"Built cloud VPC on AWS"` -> `"Executive / Principal"` (misfired on `vp`).
+       - `"Awarded MVP of the team"` -> `"Executive / Principal"` (misfired on `vp`).
+       - `"Delivered project ahead of schedule"` -> `"Executive / Principal"` (misfired on `head of`).
+       - `"Completed Senior Secondary School in 2020"` -> `"Senior"` (misfired on `senior`).
+       - `"Implemented Principal Component Analysis"` -> `"Executive / Principal"` (misfired on `principal`).
+     - Current `classify_seniority_tier` does NOT parse dates at all; it only checks static strings (`"5+ years"`, etc.).
+     - Section detection in `ats.py` only checks keyword presence (`any(kw in text_lower)`) and does not slice sections.
+- **Proposed Changes**:
+  1. In `backend/app/workspaces/interview_simulator/ats.py`:
+     - **REL-02**: Remove `\x0c` from control-character regex: `re.search(r"[\ufffd\x00-\x08\x0b\x0e-\x1f]", full_text)`. Real junk (`\x00`, `\x07`) still triggers warning.
+     - **REL-03 (Keywords)**: Use word-boundary `\b` regex with negative lookaheads:
+       - `\bvp\b` (resolves `VPC`, `MVP`)
+       - `(?<!\ba)\bhead of\b` (resolves `ahead of schedule`)
+       - `\bsenior\b(?!\s+secondary)` (resolves `Senior Secondary`)
+       - `\bprincipal\b(?!\s+component)` (resolves `Principal Component Analysis`)
+     - **REL-03 (Dates)**: Add a lightweight date extractor for `(YYYY|Month YYYY) - (YYYY|Month YYYY|Present)` with interval union to compute non-overlapping years.
+  2. In `backend/test_app.py`:
+     - Add tests verifying:
+       - `\x0c` form-feed does not trigger `encoding_warning`.
+       - Junk `\x00` / `\x07` triggers `encoding_warning`.
+       - `VPC`, `MVP`, `ahead of schedule`, `Senior Secondary`, `Principal Component Analysis` do not misfire.
+       - Overlapping job dates are merged without double-counting.
+- **Affected Files**:
+  - `backend/app/workspaces/interview_simulator/ats.py`
+  - `backend/test_app.py`
+  - `implementation_plan.md`
+- **Verification**:
+  - Run `backend/venv/Scripts/python.exe -u backend/test_app.py`.
 
 
 

@@ -1,8 +1,14 @@
 import os
+import io
 import json
+import uuid
 import logging
+import zipfile
+from pathlib import Path
 from typing import Optional, Any
+import fitz  # PyMuPDF
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, BackgroundTasks
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config.settings import settings
@@ -134,45 +140,167 @@ async def bg_process_pdf(
         except Exception as status_err:
             logger.error(f"Failed to record failed status for chat {chat_id}: {status_err}")
 
-def validate_file_magic_bytes(filename: str, content: bytes) -> None:
+ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.pptx', '.xlsx', '.csv', '.txt', '.md'}
+MAX_PDF_PAGES = 100
+MAX_ZIP_ENTRIES = 10_000
+MAX_DECOMPRESSED_TOTAL_BYTES = 50 * 1024 * 1024       # 50 MB
+MAX_DECOMPRESSED_FILE_BYTES = 20 * 1024 * 1024        # 20 MB
+MAX_ZIP_COMPRESSION_RATIO = 100.0                      # 100:1
+
+UPLOAD_STORAGE_DIR = Path(__file__).resolve().parent.parent.parent / "storage" / "uploads"
+UPLOAD_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def validate_and_parse_upload(filename: str, content: bytes) -> None:
     """
-    Validates file header magic bytes to prevent file extension spoofing attacks (SEC-03).
-    Rejects disguised executables, binary blobs, and corrupted payloads.
+    Reworked SEC-03 upload validation: parse-based validation plus hard limits.
+    Rejects spoofed extensions, executables, corrupted files, and zip bombs.
     """
-    fn_lower = filename.lower()
+    # Reject known binary executables unconditionally
+    if content.startswith(b"MZ") or content.startswith(b"\x7fELF"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"File '{filename}' rejected: executable / binary payload detected."
+        )
 
-    # 1. PDF files must start with %PDF-
-    if fn_lower.endswith(".pdf"):
-        if not content.startswith(b"%PDF-"):
+    clean_name = os.path.basename(filename or "")
+    _, ext = os.path.splitext(clean_name)
+    ext = ext.lower()
+
+    if not ext or ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file extension '{ext}' for file '{filename}'. Allowed extensions: {', '.join(sorted(ALLOWED_EXTENSIONS))}."
+        )
+
+    # 1. PDF Validation: parse with PyMuPDF (fitz)
+    if ext == ".pdf":
+        try:
+            doc = fitz.open(stream=content, filetype="pdf")
+            try:
+                page_count = len(doc)
+                if page_count == 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"PDF file '{filename}' has 0 pages or invalid structure."
+                    )
+                if page_count > MAX_PDF_PAGES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"PDF file '{filename}' exceeds maximum limit of {MAX_PDF_PAGES} pages."
+                    )
+                # Touch first page to verify stream integrity
+                _ = doc[0].get_text()
+            finally:
+                doc.close()
+        except HTTPException:
+            raise
+        except Exception as e:
             raise HTTPException(
                 status_code=400,
-                detail=f"File '{filename}' declared as PDF but does not contain a valid %PDF- header."
+                detail=f"Invalid or corrupted PDF file '{filename}': {e}"
             )
 
-    # 2. Modern OpenXML Office files (DOCX, PPTX, XLSX) must start with PK\x03\x04
-    elif fn_lower.endswith((".docx", ".pptx", ".xlsx")):
-        if not content.startswith(b"PK\x03\x04"):
+    # 2. Modern OpenXML (DOCX, PPTX, XLSX): zipfile structure & zip-bomb check
+    elif ext in {".docx", ".pptx", ".xlsx"}:
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as z:
+                entries = z.infolist()
+                if len(entries) > MAX_ZIP_ENTRIES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Archive file count ({len(entries)}) exceeds safe threshold of {MAX_ZIP_ENTRIES}."
+                    )
+                total_unpacked = 0
+                compressed_size = len(content)
+                for info in entries:
+                    if info.file_size > MAX_DECOMPRESSED_FILE_BYTES:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Single entry inside archive exceeds maximum {MAX_DECOMPRESSED_FILE_BYTES // (1024 * 1024)} MB limit."
+                        )
+                    total_unpacked += info.file_size
+                    if total_unpacked > MAX_DECOMPRESSED_TOTAL_BYTES:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Decompressed archive size exceeds {MAX_DECOMPRESSED_TOTAL_BYTES // (1024 * 1024)} MB limit."
+                        )
+                if compressed_size > 0:
+                    ratio = total_unpacked / compressed_size
+                    if total_unpacked > 1 * 1024 * 1024 and ratio > MAX_ZIP_COMPRESSION_RATIO:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Compression ratio ({ratio:.1f}:1) exceeds safe threshold of {int(MAX_ZIP_COMPRESSION_RATIO)}:1 (possible zip bomb)."
+                        )
+
+                names = set(z.namelist())
+                if "[Content_Types].xml" not in names:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Office document '{filename}' is missing required '[Content_Types].xml'."
+                    )
+
+                if ext == ".docx":
+                    if not any(n.startswith("word/") for n in names):
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Word document '{filename}' is missing 'word/' directory entries."
+                        )
+                elif ext == ".pptx":
+                    if not any(n.startswith("ppt/") for n in names):
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"PowerPoint presentation '{filename}' is missing 'ppt/' directory entries."
+                        )
+                elif ext == ".xlsx":
+                    if not any(n.startswith("xl/") for n in names):
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Excel spreadsheet '{filename}' is missing 'xl/' directory entries."
+                        )
+        except HTTPException:
+            raise
+        except zipfile.BadZipFile:
             raise HTTPException(
                 status_code=400,
-                detail=f"File '{filename}' declared as an Office document but is not a valid zip archive."
+                detail=f"Invalid or corrupted zip archive for '{filename}'."
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Failed to parse archive '{filename}': {e}"
             )
 
-    # 3. Legacy Office documents (DOC, PPT, XLS) must start with OLE2 header or PK\x03\x04
-    elif fn_lower.endswith((".doc", ".ppt", ".xls")):
-        OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-        if not (content.startswith(OLE2_MAGIC) or content.startswith(b"PK\x03\x04")):
+    # 3. Plaintext / CSV / Markdown: decode UTF-8 or UTF-16 BOM
+    elif ext in {".csv", ".txt", ".md"}:
+        try:
+            if content.startswith((b"\xff\xfe", b"\xfe\xff")):
+                _ = content.decode("utf-16")
+            else:
+                _ = content.decode("utf-8")
+        except UnicodeDecodeError:
             raise HTTPException(
                 status_code=400,
-                detail=f"File '{filename}' does not match expected OLE2/Compound binary document format."
+                detail=f"File '{filename}' declared as text/csv/md failed UTF-8 / UTF-16 decode validation."
             )
 
-    # 4. Text and tabular formats (CSV, TXT, MD) must not contain binary null bytes
-    elif fn_lower.endswith((".csv", ".txt", ".md")):
-        if b"\x00" in content[:8192]:
-            raise HTTPException(
-                status_code=400,
-                detail=f"File '{filename}' declared as text but contains binary/null bytes (possible disguised executable)."
-            )
+
+# Backward compatibility alias for internal imports
+validate_file_magic_bytes = validate_and_parse_upload
+
+
+def create_safe_file_response(file_path: Path, download_filename: str) -> FileResponse:
+    """Safe serving helper with attachment disposition and nosniff headers."""
+    safe_name = os.path.basename(download_filename)
+    return FileResponse(
+        path=str(file_path),
+        filename=safe_name,
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+        }
+    )
+
 
 @router.post("/upload")
 async def upload_chat(
@@ -183,12 +311,16 @@ async def upload_chat(
     vector_service: PineconeVectorService = Depends(get_vector_service),
     current_user: dict = Depends(get_current_user)
 ):
-    valid_extensions = ('.pdf', '.docx', '.doc', '.pptx', '.ppt', '.xlsx', '.xls', '.csv', '.txt', '.md')
+    # Extension validation against strict allowlist before streaming
     for file in files:
-        if not file.filename.lower().endswith(valid_extensions):
+        raw_name = file.filename or ""
+        clean_basename = os.path.basename(raw_name)
+        _, ext = os.path.splitext(clean_basename)
+        ext = ext.lower()
+        if not ext or ext not in ALLOWED_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
-                detail=f"Unsupported file format: {file.filename}. Supported formats are PDF, Word, PowerPoint, Excel, CSV, Text, and Markdown."
+                detail=f"Unsupported file extension '{ext}' for file '{raw_name}'. Allowed extensions: {', '.join(sorted(ALLOWED_EXTENSIONS))}."
             )
 
     user_id = current_user["user_id"]
@@ -202,19 +334,41 @@ async def upload_chat(
 
     file_payloads = []
     max_upload_bytes = settings.max_upload_mb * 1024 * 1024
+    CHUNK_SIZE = 1024 * 1024  # 1 MB chunk
+
     for file in files:
-        content = await file.read()
-        if len(content) > max_upload_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail=f"File '{file.filename}' ({len(content) / (1024 * 1024):.1f} MB) exceeds maximum upload limit of {settings.max_upload_mb} MB."
-            )
-        # SEC-03: Validate file header magic bytes against spoofing
-        validate_file_magic_bytes(file.filename, content)
-        # Immediate zip-bomb check for any zip-based format or zip-magic payload
-        if file.filename.lower().endswith(('.docx', '.pptx', '.xlsx')) or content.startswith(b"PK\x03\x04"):
-            validate_zip_archive(content, file_type=file.filename)
-        file_payloads.append((file.filename, content))
+        raw_name = file.filename or "uploaded_file"
+        clean_basename = os.path.basename(raw_name)
+        _, ext = os.path.splitext(clean_basename)
+        ext = ext.lower()
+
+        # Enforce max file size while streaming upload in chunks (not after reading entire body)
+        chunks = []
+        total_bytes = 0
+        while True:
+            chunk = await file.read(CHUNK_SIZE)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > max_upload_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File '{raw_name}' exceeds maximum upload limit of {settings.max_upload_mb} MB."
+                )
+            chunks.append(chunk)
+        content = b"".join(chunks)
+
+        # Parse-or-reject validation per file type
+        validate_and_parse_upload(raw_name, content)
+
+        # Safe storage under generated UUID (never client filename to block path traversal)
+        file_uuid = uuid.uuid4()
+        safe_disk_filename = f"{file_uuid}{ext}"
+        safe_disk_path = UPLOAD_STORAGE_DIR / safe_disk_filename
+        with open(safe_disk_path, "wb") as f_out:
+            f_out.write(content)
+
+        file_payloads.append((clean_basename, content))
 
     # Strict validation directly against the 5 enum options
     try:
@@ -225,7 +379,7 @@ async def upload_chat(
             detail=str(val_err)
         )
 
-    title = files[0].filename
+    title = os.path.basename(files[0].filename or "Document")
     chat_id = await chat_repo.create_chat(title, workspace_type=wt.value, user_id=user_id)
 
     background_tasks.add_task(
@@ -240,3 +394,19 @@ async def upload_chat(
         "title": title,
         "status": "processing"
     }
+
+
+@router.get("/download/{file_uuid}")
+async def download_file(file_uuid: str, current_user: dict = Depends(get_current_user)):
+    """Safe serving endpoint preventing directory traversal with nosniff and attachment headers."""
+    safe_uuid = os.path.basename(file_uuid)
+    matched = list(UPLOAD_STORAGE_DIR.glob(f"{safe_uuid}.*"))
+    if not matched:
+        exact = UPLOAD_STORAGE_DIR / safe_uuid
+        if exact.is_file():
+            matched = [exact]
+    if not matched:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    file_path = matched[0]
+    return create_safe_file_response(file_path, file_path.name)

@@ -417,44 +417,100 @@ def test_zip_bomb_protection_unit():
     print("      [Unit Test] Zip-bomb protection for DOCX/PPTX/XLSX strictly verified.", flush=True)
 
 def test_magic_bytes_protection_unit():
-    print("      [Unit Test] Testing magic-bytes header sniffing (SEC-03)...", flush=True)
+    print("      [Unit Test] Testing parse-based upload validation (SEC-03)...", flush=True)
+    import io
+    import zipfile
+    import fitz
     from fastapi import HTTPException
-    from backend.app.controllers.upload_controller import validate_file_magic_bytes
+    from backend.app.controllers.upload_controller import validate_and_parse_upload, validate_file_magic_bytes
 
-    # 1. PE Executable disguised as PDF
     pe_header = b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00"
+    elf_header = b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+
+    # 1. exe/ELF renamed to .pdf / .docx / .txt is rejected
+    for ext, name in [(".pdf", "doc.pdf"), (".docx", "doc.docx"), (".txt", "notes.txt")]:
+        for payload, label in [(pe_header, "PE executable"), (elf_header, "ELF binary")]:
+            try:
+                validate_and_parse_upload(name, payload)
+                assert False, f"Expected 400 for {label} disguised as {ext}"
+            except HTTPException as e:
+                assert e.status_code == 400, f"Expected 400, got {e.status_code}"
+
+    # 2. Bare %PDF- header followed by garbage is rejected
+    garbage_pdf = b"%PDF-1.7\nCorrupted garbage data not a valid PDF xref or object structure."
     try:
-        validate_file_magic_bytes("invoice.pdf", pe_header)
-        assert False, "Expected 400 for PE header disguised as PDF"
+        validate_and_parse_upload("broken.pdf", garbage_pdf)
+        assert False, "Expected 400 for bare %PDF- header followed by garbage"
     except HTTPException as e:
         assert e.status_code == 400
-        assert "%PDF-" in e.detail
+        assert "PDF" in e.detail or "corrupted" in e.detail.lower()
 
-    # 2. Executable / binary with null bytes disguised as text
+    # 3. Plain .zip renamed to .docx is rejected
+    plain_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(plain_zip_buf, "w") as z:
+        z.writestr("readme.txt", "just a text file in a zip archive")
     try:
-        validate_file_magic_bytes("notes.txt", pe_header)
-        assert False, "Expected 400 for binary disguised as text"
+        validate_and_parse_upload("plain.docx", plain_zip_buf.getvalue())
+        assert False, "Expected 400 for plain zip renamed to .docx"
     except HTTPException as e:
         assert e.status_code == 400
-        assert "binary/null bytes" in e.detail
+        assert "[Content_Types].xml" in e.detail
 
-    # 3. Random binary disguised as DOCX
+    # Missing word/ directory in .docx
+    no_word_buf = io.BytesIO()
+    with zipfile.ZipFile(no_word_buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("other/file.xml", "<data/>")
     try:
-        validate_file_magic_bytes("contract.docx", b"\x7fELF\x02\x01\x01\x00")
-        assert False, "Expected 400 for ELF binary disguised as DOCX"
+        validate_and_parse_upload("no_word.docx", no_word_buf.getvalue())
+        assert False, "Expected 400 for docx without word/ entry"
     except HTTPException as e:
         assert e.status_code == 400
-        assert "zip archive" in e.detail
+        assert "word/" in e.detail
 
-    # 4. Valid PDF passes
-    validate_file_magic_bytes("legit.pdf", b"%PDF-1.7\n1 0 obj\n<<>>\nendobj")
+    # 4. Zip bomb is rejected
+    bomb_buf = io.BytesIO()
+    with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", b"0" * (55 * 1024 * 1024))
+    try:
+        validate_and_parse_upload("bomb.docx", bomb_buf.getvalue())
+        assert False, "Expected 400 for zip bomb"
+    except HTTPException as e:
+        assert e.status_code == 400
+        assert any(term in e.detail for term in ["50 MB", "20 MB", "Compression ratio"])
 
-    # 5. Valid text passes
-    validate_file_magic_bytes("legit.txt", b"Hello, this is pure clean text.")
+    # 5. UTF-16 text file (with BOM) is accepted
+    utf16_data = b"\xff\xfe" + "Hello Docent UTF-16 test \u00e9 \U0001f600".encode("utf-16le")
+    validate_and_parse_upload("notes_utf16.txt", utf16_data)
 
-    # 6. Valid DOCX zip signature passes magic byte check
-    validate_file_magic_bytes("legit.docx", b"PK\x03\x04\x14\x00\x06\x00")
-    print("      [Unit Test] Magic-bytes header sniffing strictly verified.", flush=True)
+    # 6. Unknown extension is rejected
+    for unk_name in ["script.exe", "document.doc", "presentation.ppt", "sheet.xls", "payload.bin"]:
+        try:
+            validate_and_parse_upload(unk_name, b"some content")
+            assert False, f"Expected 400 for unknown extension {unk_name}"
+        except HTTPException as e:
+            assert e.status_code == 400
+            assert "Unsupported file extension" in e.detail
+
+    # 7. Valid PDF passes parse validation
+    doc = fitz.open()
+    doc.new_page()
+    valid_pdf_bytes = doc.tobytes()
+    doc.close()
+    validate_and_parse_upload("legit.pdf", valid_pdf_bytes)
+
+    # 8. Valid DOCX passes parse validation
+    docx_buf = io.BytesIO()
+    with zipfile.ZipFile(docx_buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", "<doc/>")
+    validate_and_parse_upload("legit.docx", docx_buf.getvalue())
+
+    # 9. Valid UTF-8 text passes
+    validate_and_parse_upload("legit.txt", b"Hello, this is pure clean text.")
+
+    print("      [Unit Test] Parse-based upload validation (SEC-03) strictly verified.", flush=True)
 
 def test_prompt_injection_delimiter_neutralization():
     print("      [Unit Test] Testing prompt-injection XML delimiter neutralization...", flush=True)
@@ -674,6 +730,7 @@ def test_workflow():
     import zipfile, io
     bomb_buf = io.BytesIO()
     with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
         z.writestr("word/document.xml", b"0" * (55 * 1024 * 1024))
     bomb_file = [("files", ("malicious.docx", bomb_buf.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))]
     bomb_resp = client.post("/upload?workspace_type=general-workspace", files=bomb_file)
@@ -684,9 +741,48 @@ def test_workflow():
     spoofed_file = [("files", ("exploit.pdf", b"MZ\x90\x00\x03\x00\x00\x00", "application/pdf"))]
     spoofed_resp = client.post("/upload?workspace_type=general-workspace", files=spoofed_file)
     assert spoofed_resp.status_code == 400, f"Expected 400 on spoofed PDF, got {spoofed_resp.status_code}"
-    assert "%PDF-" in spoofed_resp.json()["detail"]
-    print("      Strict-raise HTTP 400 on spoofed magic bytes verified.", flush=True)
-    print("      Strict-raise HTTP 400 on zip bomb upload verified.", flush=True)
+    print("      Strict-raise HTTP 400 on spoofed executable verified.", flush=True)
+
+    # Test strict HTTP 400 rejection on unknown extension
+    unk_file = [("files", ("malicious.exe", b"binary content", "application/octet-stream"))]
+    unk_resp = client.post("/upload?workspace_type=general-workspace", files=unk_file)
+    assert unk_resp.status_code == 400, f"Expected 400 on unknown extension, got {unk_resp.status_code}"
+    assert "Unsupported file extension" in unk_resp.json()["detail"]
+    print("      Strict-raise HTTP 400 on unknown extension (.exe) verified.", flush=True)
+
+    # Test acceptance of UTF-16 text file
+    utf16_payload = b"\xff\xfe" + "Docent UTF-16 integration test \u00e9 \U0001f600".encode("utf-16le")
+    utf16_file = [("files", ("utf16_document.txt", utf16_payload, "text/plain"))]
+    utf16_resp = client.post("/upload?workspace_type=general-workspace", files=utf16_file)
+    assert utf16_resp.status_code == 200, f"Expected 200 on UTF-16 upload, got {utf16_resp.status_code}: {utf16_resp.text}"
+    print("      Acceptance of UTF-16 encoded file verified.", flush=True)
+
+    # Test safe storage blocking path traversal (e.g. ../../x.pdf)
+    import fitz
+    from backend.app.controllers.upload_controller import UPLOAD_STORAGE_DIR
+    doc = fitz.open()
+    doc.new_page()
+    traversal_pdf_bytes = doc.tobytes()
+    doc.close()
+
+    traversal_file = [("files", ("../../traversal_exploit.pdf", traversal_pdf_bytes, "application/pdf"))]
+    trav_resp = client.post("/upload?workspace_type=general-workspace", files=traversal_file)
+    assert trav_resp.status_code == 200, f"Expected 200 on path-traversal upload, got {trav_resp.status_code}: {trav_resp.text}"
+    trav_data = trav_resp.json()
+    assert trav_data["title"] == "traversal_exploit.pdf", f"Expected sanitized title, got {trav_data['title']}"
+    # Ensure no file named traversal_exploit.pdf exists anywhere outside or inside
+    assert not os.path.exists("traversal_exploit.pdf")
+    assert not (UPLOAD_STORAGE_DIR / "traversal_exploit.pdf").exists()
+    # Confirm files in UPLOAD_STORAGE_DIR are UUIDs
+    stored_files = list(UPLOAD_STORAGE_DIR.glob("*.pdf"))
+    assert len(stored_files) > 0
+    # Clean up test artifact from traversal test
+    for sf in stored_files:
+        try:
+            sf.unlink()
+        except Exception:
+            pass
+    print("      Safe UUID storage blocking path-traversal (../../x.pdf) verified.", flush=True)
 
     # 1. Test POST /upload with default 'general-workspace'
     print("[4/15] Testing POST /upload with 'general-workspace'...", flush=True)
@@ -955,10 +1051,35 @@ def test_workflow():
     assert ats_empty["missing_contact"] is True
     assert len(ats_empty["missing_sections"]) == 5
 
+    # REL-02 unit tests: form-feed \x0c ignored; real junk \x00, \x07 triggers warning
+    ats_ff = check_ats_structure("Hello world\x0cPage 2")
+    assert ats_ff["encoding_warning"] is False, "Expected form-feed \\x0c to NOT trigger encoding_warning"
+    ats_null = check_ats_structure("Corrupted\x00text")
+    assert ats_null["encoding_warning"] is True, "Expected \\x00 to trigger encoding_warning"
+    ats_bell = check_ats_structure("Corrupted\x07text")
+    assert ats_bell["encoding_warning"] is True, "Expected \\x07 to trigger encoding_warning"
+
     # 3. Seniority tier classifier
     assert classify_seniority_tier("Senior Lead Software Architect with 7+ years") == "Senior"
     assert classify_seniority_tier("Junior Associate Developer") == "Associate / Junior"
     assert classify_seniority_tier("Staff Engineer and Director of Infrastructure") == "Executive / Principal"
+
+    # REL-03: Collision fixes (VPC, MVP, ahead of schedule, Senior Secondary, Principal Component Analysis)
+    assert classify_seniority_tier("Built cloud VPC on AWS") == "Associate / Junior"
+    assert classify_seniority_tier("Awarded MVP of the team") == "Associate / Junior"
+    assert classify_seniority_tier("Delivered project ahead of schedule") == "Associate / Junior"
+    assert classify_seniority_tier("Completed Senior Secondary School in 2020") == "Associate / Junior"
+    assert classify_seniority_tier("Implemented Principal Component Analysis in Python") == "Associate / Junior"
+
+    # REL-03: Lead false-positive guards (leadership, misleading)
+    assert classify_seniority_tier("Demonstrated strong leadership on class project") == "Associate / Junior"
+    assert classify_seniority_tier("Avoided misleading comments in documentation") == "Associate / Junior"
+
+    # REL-03: Legitimate titles must still classify correctly
+    assert classify_seniority_tier("VP of Engineering") == "Executive / Principal"
+    assert classify_seniority_tier("Head of Data") == "Executive / Principal"
+    assert classify_seniority_tier("Senior Engineer") == "Senior"
+    assert classify_seniority_tier("Principal Engineer") == "Executive / Principal"
 
     # 4. STAR Feedback schema validation & sequential ID
     interview_ws = get_workspace("interview-simulator")
