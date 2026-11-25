@@ -13,19 +13,12 @@ logger = logging.getLogger(__name__)
 def get_chat_repo(db: AsyncSession = Depends(get_db)) -> SQLAlchemyChatRepository:
     return SQLAlchemyChatRepository(db)
 
-async def get_authorized_chat(
+async def _resolve_authorized_chat(
     request: Request,
-    chat_repo: SQLAlchemyChatRepository = Depends(get_chat_repo),
-    current_user: Dict[str, Any] = Depends(get_current_user)
+    chat_repo: SQLAlchemyChatRepository,
+    current_user: Dict[str, Any],
+    include_heavy: bool
 ) -> Dict[str, Any]:
-    """
-    Combines Approach A (FastAPI declarative dependency injection)
-    and Approach B (database-level user scoping).
-
-    Extracts chat_id from path params or request JSON body,
-    scopes the repository lookup strictly by user_id, and raises 404
-    if the chat does not exist or belongs to another user.
-    """
     chat_id = request.path_params.get("chat_id")
     if not chat_id and "application/json" in request.headers.get("content-type", ""):
         try:
@@ -49,7 +42,7 @@ async def get_authorized_chat(
         )
 
     # Approach B: Database query strictly filtered by user_id
-    chat = await chat_repo.get_chat(chat_id, user_id=user_id)
+    chat = await chat_repo.get_chat(chat_id, user_id=user_id, include_heavy=include_heavy)
     if not chat:
         # Return 404 to avoid ID enumeration (prevents leaking existence of other tenants' chats)
         raise HTTPException(
@@ -58,3 +51,25 @@ async def get_authorized_chat(
         )
 
     return chat
+
+async def get_authorized_chat(
+    request: Request,
+    chat_repo: SQLAlchemyChatRepository = Depends(get_chat_repo),
+    current_user: Dict[str, Any] = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Retrieves authorized chat with heavy blobs (raw_text, chunks_json, table_data_json).
+    Used by retrieval and chat execution endpoints.
+    """
+    return await _resolve_authorized_chat(request, chat_repo, current_user, include_heavy=True)
+
+async def get_authorized_chat_metadata(
+    request: Request,
+    chat_repo: SQLAlchemyChatRepository = Depends(get_chat_repo),
+    current_user: Dict[str, Any] = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Retrieves authorized chat metadata ONLY (heavy columns deferred).
+    Used by message listings, clipboard updates, and chat deletion.
+    """
+    return await _resolve_authorized_chat(request, chat_repo, current_user, include_heavy=False)

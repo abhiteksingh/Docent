@@ -1,11 +1,13 @@
 import re
+import os
 import json
 import logging
 import inspect
 import asyncio
 from typing import Optional, AsyncGenerator
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Header, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.schemas.chat_schemas import Request_Format, Request_Delete, Request_Messages
@@ -14,14 +16,18 @@ from backend.app.repositories.chat_repository import SQLAlchemyChatRepository
 from backend.app.services.vector_service import PineconeVectorService
 from backend.app.services.llm_service import GroqLLMService
 from backend.app.services.retrieval_service import RetrievalService
-from backend.app.services.grounding_validator import GroundingValidator
 from backend.app.agents.orchestrator import chat_workflow
 from backend.app.config.workspace_registry import get_workspace_config
 from backend.app.workspaces.registry import get_workspace
 from backend.app.workspaces.types import WorkspaceType
 from backend.app.database.locks import get_chat_lock
 from backend.app.core.auth import get_current_user
-from backend.app.core.dependencies import get_authorized_chat
+from backend.app.core.dependencies import get_authorized_chat, get_authorized_chat_metadata
+from backend.app.services.history_service import (
+    sanitize_error_message,
+    build_cleaned_history,
+    build_cleaned_history_messages
+)
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +209,8 @@ async def pdf_chat(
             "chat_id": req.chat_id,
             "llm_service": llm_service,
             "chat_repo": chat_repo,
-            "workspace_type": wt.value
+            "workspace_type": wt.value,
+            "chat_data": chat
         })
     except Exception as e:
         logger.error(f"LangGraph execution failed: {e}")
@@ -221,20 +228,10 @@ async def pdf_chat(
         clean_answer = raw_answer
         json_data = {}
 
-    # Grounding Validation: verify verbatim quotes and numeric consistency against retrieved context
-    validated_citations, validation_summary = GroundingValidator.verify_grounding(
-        clean_answer,
-        citations,
-        raw_context,
-        tool_payload=json_data or tool_payload
-    )
-    citations = validated_citations
-
     # Absence vs. Retrieval Miss Distinction
     is_negative = is_negative_or_irrelevant_response(clean_answer)
     if is_negative:
         citations = []
-        validated_citations = []
         if not search_meta.get("is_full_scan", False) and "passages searched" not in clean_answer.lower() and search_meta.get("searched_passages_summary"):
             clean_answer += f"\n\n*(I couldn't find this in the passages searched: {search_meta.get('searched_passages_summary')})*"
 
@@ -244,7 +241,7 @@ async def pdf_chat(
             "assistant",
             clean_answer,
             response["token_count"],
-            citations_json=json.dumps(validated_citations)
+            citations_json=json.dumps(citations)
         )
 
     # Update persistent analysis metrics depending on workspace type (concurrency locked)
@@ -253,8 +250,8 @@ async def pdf_chat(
         chat_lock = await get_chat_lock(req.chat_id)
         async with chat_lock:
             try:
-                # Re-fetch latest chat state under lock
-                latest_chat = await chat_repo.get_chat(req.chat_id)
+                # Re-fetch latest chat state under lock (metadata only, no heavy blobs)
+                latest_chat = await chat_repo.get_chat(req.chat_id, include_heavy=False)
                 existing_results_json = latest_chat.get("analysis_results_json") if latest_chat else None
                 existing_results = json.loads(existing_results_json) if existing_results_json else {}
 
@@ -271,15 +268,17 @@ async def pdf_chat(
         "answer": clean_answer,
         "sources": ["pdf"],
         "token_count": response["token_count"],
-        "citations": validated_citations,
+        "citations": citations,
         "suggestions": response.get("suggestions", []),
         "analysis": public_metrics
     }
     # Backward compatibility: safely project non-colliding fields to root
-    RESERVED_KEYS = {"answer", "sources", "token_count", "citations", "suggestions", "analysis"}
+    RESERVED_KEYS = {"answer", "sources", "token_count", "citations", "suggestions", "analysis", "tool_payload"}
     for k, v in public_metrics.items():
         if k not in RESERVED_KEYS:
             res_payload[k] = v
+    if "tool_payload" in response:
+        res_payload["tool_payload"] = response["tool_payload"]
 
     return res_payload
 
@@ -374,7 +373,8 @@ async def pdf_chat_stream(
         try:
             wt = WorkspaceType.from_str(raw_workspace)
         except ValueError as val_err:
-            yield f"data: {json.dumps({'type': 'error', 'error': str(val_err)})}\n\n"
+            err_msg = sanitize_error_message(val_err)
+            yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
             yield "data: [DONE]\n\n"
             return
 
@@ -449,12 +449,7 @@ async def pdf_chat_stream(
             await chat_repo.save_message(req.chat_id, "user", req.question, None)
 
         history = await chat_repo.load_messages(req.chat_id)
-        # Exclude interrupted/disconnected messages so LLM prompt context is never poisoned
-        history_text = "\n".join(
-            f"{msg['role']} : {msg['content']}"
-            for msg in history[-10:]
-            if msg.get("status", "complete") == "complete"
-        )
+        history_text = build_cleaned_history(history, max_items=10)
 
         state = {
             "chat_id": req.chat_id,
@@ -464,7 +459,8 @@ async def pdf_chat_stream(
             "question": req.question.strip(),
             "llm_service": llm_service,
             "chat_repo": chat_repo,
-            "workspace_type": wt.value
+            "workspace_type": wt.value,
+            "chat_data": chat
         }
 
         # Stream tokens with delimiter filtering to prevent half-baked JSON leaks
@@ -482,31 +478,36 @@ async def pdf_chat_stream(
             logger.warning(f"Client disconnected during streaming for chat_id={req.chat_id}")
             if not req.silent:
                 saved_text = (prose_filter.get_full_text() or "").strip()
-                try:
-                    await asyncio.shield(chat_repo.save_message(
+                if saved_text:
+                    saved_text += " [stream disconnected]"
+                    try:
+                        await asyncio.shield(chat_repo.save_message(
+                            req.chat_id,
+                            "assistant",
+                            saved_text,
+                            len(saved_text.split()),
+                            citations_json=json.dumps(citations),
+                            status="disconnected"
+                        ))
+                    except Exception as shield_err:
+                        logger.error(f"Failed to shield-save assistant message on disconnect: {shield_err}")
+            raise
+        except Exception as stream_err:
+            logger.error(f"Stream generation error: {stream_err}", exc_info=True)
+            err_msg = sanitize_error_message(stream_err)
+            yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
+            if not req.silent:
+                saved_text = (prose_filter.get_full_text() or "").strip()
+                if saved_text:
+                    saved_text += " [stream interrupted]"
+                    await chat_repo.save_message(
                         req.chat_id,
                         "assistant",
                         saved_text,
                         len(saved_text.split()),
-                        citations_json=json.dumps(citations),
-                        status="disconnected"
-                    ))
-                except Exception as shield_err:
-                    logger.error(f"Failed to shield-save assistant message on disconnect: {shield_err}")
-            raise
-        except Exception as stream_err:
-            logger.error(f"Stream generation error: {stream_err}")
-            yield f"data: {json.dumps({'type': 'error', 'error': 'Streaming interrupted due to a server error.'})}\n\n"
-            if not req.silent:
-                saved_text = (prose_filter.get_full_text() or "").strip()
-                await chat_repo.save_message(
-                    req.chat_id,
-                    "assistant",
-                    saved_text,
-                    len(saved_text.split()),
-                    citations_json=json.dumps([]),
-                    status="interrupted"
-                )
+                        citations_json=json.dumps([]),
+                        status="interrupted"
+                    )
             yield "data: [DONE]\n\n"
             return
 
@@ -517,34 +518,27 @@ async def pdf_chat_stream(
             clean_answer = full_raw
             json_data = {}
 
-        # Grounding Validation: verify verbatim quotes and numeric consistency against retrieved context
-        validated_citations, validation_summary = GroundingValidator.verify_grounding(
-            clean_answer,
-            citations,
-            raw_context,
-            tool_payload=json_data
-        )
-
         is_negative = is_negative_or_irrelevant_response(clean_answer)
         if is_negative:
-            validated_citations = []
+            citations = []
             if not search_meta.get("is_full_scan", False) and "passages searched" not in clean_answer.lower() and search_meta.get("searched_passages_summary"):
                 clean_answer += f"\n\n*(I couldn't find this in the passages searched: {search_meta.get('searched_passages_summary')})*"
             # Proactively emit empty citations update to remove any tentative badges
             yield f"data: {json.dumps({'type': 'citations', 'citations': []})}\n\n"
         else:
-            yield f"data: {json.dumps({'type': 'citations', 'citations': validated_citations})}\n\n"
+            yield f"data: {json.dumps({'type': 'citations', 'citations': citations})}\n\n"
 
-        # Save assistant message to database with complete status
+        # Save assistant message to database with complete status if non-empty
         if not req.silent:
-            await chat_repo.save_message(
-                req.chat_id,
-                "assistant",
-                clean_answer,
-                len(full_raw.split()),
-                citations_json=json.dumps(validated_citations),
-                status="complete"
-            )
+            if clean_answer and clean_answer.strip():
+                await chat_repo.save_message(
+                    req.chat_id,
+                    "assistant",
+                    clean_answer,
+                    len(full_raw.split()),
+                    citations_json=json.dumps(citations),
+                    status="complete"
+                )
 
         # Concurrency-safe analytics update
         existing_results = {}
@@ -552,7 +546,7 @@ async def pdf_chat_stream(
             chat_lock = await get_chat_lock(req.chat_id)
             async with chat_lock:
                 try:
-                    latest_chat = await chat_repo.get_chat(req.chat_id)
+                    latest_chat = await chat_repo.get_chat(req.chat_id, include_heavy=False)
                     existing_results_json = latest_chat.get("analysis_results_json") if latest_chat else None
                     existing_results = json.loads(existing_results_json) if existing_results_json else {}
 
@@ -574,7 +568,7 @@ async def pdf_chat_stream(
 @router.post("/messages")
 async def get_messages(
     req: Request_Messages,
-    chat: dict = Depends(get_authorized_chat),
+    chat: dict = Depends(get_authorized_chat_metadata),
     chat_repo: SQLAlchemyChatRepository = Depends(get_chat_repo),
 ):
     messages = await chat_repo.load_messages(req.chat_id)
@@ -601,7 +595,7 @@ async def get_chats(
 @router.delete("/delete")
 async def chat_delete(
     req: Request_Delete,
-    chat: dict = Depends(get_authorized_chat),
+    chat: dict = Depends(get_authorized_chat_metadata),
     chat_repo: SQLAlchemyChatRepository = Depends(get_chat_repo),
     vector_service: PineconeVectorService = Depends(get_vector_service),
     current_user: dict = Depends(get_current_user)
@@ -612,6 +606,11 @@ async def chat_delete(
         logger.error(f"Error purging Pinecone vectors for chat session {req.chat_id}: {e}")
 
     await chat_repo.delete_chat(req.chat_id, user_id=current_user["user_id"])
+    try:
+        from backend.app.workspaces.spreadsheet_analytics import clear_table_cache
+        clear_table_cache(req.chat_id)
+    except Exception:
+        pass
     return {"success": True}
 
 
@@ -619,7 +618,7 @@ async def chat_delete(
 async def save_clipboard_items(
     chat_id: str,
     payload: dict,
-    chat: dict = Depends(get_authorized_chat),
+    chat: dict = Depends(get_authorized_chat_metadata),
     chat_repo: SQLAlchemyChatRepository = Depends(get_chat_repo)
 ):
     results_json = chat.get("analysis_results_json")

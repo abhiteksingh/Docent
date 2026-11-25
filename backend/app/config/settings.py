@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_jwt_secret: str = ""
 
+    # Storage and memory caps (protect 500 MB Supabase free tier)
+    max_upload_mb: int = 20
+    max_docs_per_user: int = 20
+    max_stored_bytes_per_chat: int = 5 * 1024 * 1024  # 5 MB per chat
+    chat_ttl_days: int = 30
+
     model_config = SettingsConfigDict(
         extra="ignore"
     )

@@ -28,6 +28,7 @@ async_session = async_sessionmaker(
     expire_on_commit=False,
     class_=AsyncSession
 )
+AsyncSessionLocal = async_session
 
 async def init_db() -> None:
     """Creates the database schema if tables do not exist."""

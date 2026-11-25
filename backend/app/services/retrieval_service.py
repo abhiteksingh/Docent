@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from typing import List, Tuple, Optional, Dict, Any, TYPE_CHECKING
+from fastapi.concurrency import run_in_threadpool
 from backend.app.services.search_utils import SimpleBM25, reciprocal_rank_fusion
 from backend.app.services.parser_service import extract_topic_header
 from backend.app.config.workspace_registry import RetrievalConfig
@@ -103,9 +104,12 @@ class RetrievalService:
                 filtered_chunks = [c for c in chunks if c["page"] == page] if page is not None else chunks
                 child_texts = [c["child"] for c in filtered_chunks]
                 if child_texts:
-                    bm25 = SimpleBM25(child_texts)
-                    sparse_child_results = bm25.search(question, k=config.top_k)
-                    sparse_child_results = [(doc, score) for doc, score in sparse_child_results if score > 0.0]
+                    def _compute_bm25(texts: List[str], query: str, k: int) -> List[Tuple[str, float]]:
+                        bm25 = SimpleBM25(texts)
+                        results = bm25.search(query, k=k)
+                        return [(doc, score) for doc, score in results if score > 0.0]
+
+                    sparse_child_results = await run_in_threadpool(_compute_bm25, child_texts, question, config.top_k)
                     
                     sparse_results = []
                     for child_text, score in sparse_child_results:
