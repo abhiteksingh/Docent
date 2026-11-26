@@ -1,7 +1,9 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, status
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from backend.app.config.settings import settings
 from backend.app.database.session import init_db, async_session
@@ -55,3 +57,22 @@ app.add_middleware(
 # Register controllers/routers
 app.include_router(upload_controller.router, tags=["upload"])
 app.include_router(chat_controller.router, tags=["chat"])
+
+@app.get("/health", tags=["system"])
+async def health_check():
+    """Liveness probe: verifies the FastAPI application and event loop are responsive."""
+    return {"status": "ok", "app": "docent"}
+
+@app.get("/ready", tags=["system"])
+async def readiness_check():
+    """Readiness probe: verifies database connectivity before accepting live traffic."""
+    try:
+        async with async_session() as session:
+            await session.execute(text("SELECT 1"))
+        return {"status": "ready", "database": "connected"}
+    except Exception as e:
+        logger.error(f"Readiness check failed: {e}")
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "not_ready", "database": "disconnected", "error": str(e)}
+        )

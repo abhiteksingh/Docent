@@ -719,6 +719,31 @@ def test_workflow():
     print("[3/15] Creating TestClient...", flush=True)
     client = TestClient(app)
 
+    # OPS-03: Liveness (/health) and Readiness (/ready) health probe tests
+    health_resp = client.get("/health")
+    assert health_resp.status_code == 200, f"Expected 200 from /health, got {health_resp.status_code}"
+    health_data = health_resp.json()
+    assert health_data["status"] == "ok"
+    assert health_data["app"] == "docent"
+
+    ready_resp = client.get("/ready")
+    assert ready_resp.status_code == 200, f"Expected 200 from /ready, got {ready_resp.status_code}"
+    ready_data = ready_resp.json()
+    assert ready_data["status"] == "ready"
+    assert ready_data["database"] == "connected"
+
+    # Test readiness 503 failure handling when database fails
+    from unittest.mock import patch
+    with patch("backend.app.main.async_session") as mock_session_factory:
+        mock_ctx = mock_session_factory.return_value
+        mock_ctx.__aenter__.side_effect = Exception("Simulated DB connection failure")
+        unready_resp = client.get("/ready")
+        assert unready_resp.status_code == 503, f"Expected 503 on DB error, got {unready_resp.status_code}"
+        unready_data = unready_resp.json()
+        assert unready_data["status"] == "not_ready"
+        assert unready_data["database"] == "disconnected"
+    print("      OPS-03 Liveness (/health) and Readiness (/ready) probes strictly verified.", flush=True)
+
     # Test strict HTTP 400 rejection on unknown workspace
     invalid_files = [("files", ("test.txt", b"Mock PDF text.", "text/plain"))]
     inv_resp = client.post("/upload?workspace_type=unknown_bad_type", files=invalid_files)
