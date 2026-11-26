@@ -16,7 +16,7 @@ from backend.app.repositories.chat_repository import SQLAlchemyChatRepository
 from backend.app.services.vector_service import PineconeVectorService
 from backend.app.services.llm_service import GroqLLMService
 from backend.app.services.retrieval_service import RetrievalService
-from backend.app.agents.orchestrator import chat_workflow
+from backend.app.agents.orchestrator import chat_node
 from backend.app.config.workspace_registry import get_workspace_config
 from backend.app.workspaces.registry import get_workspace
 from backend.app.workspaces.types import WorkspaceType
@@ -199,9 +199,9 @@ async def pdf_chat(
     if not req.silent:
         await chat_repo.save_message(req.chat_id, "user", req.question, None)
 
-    # Execute StateGraph
+    # Execute Chat Node directly
     try:
-        response = await chat_workflow.ainvoke({
+        response = await chat_node({
             "context": context,
             "raw_context": raw_context,
             "search_meta": search_meta,
@@ -213,7 +213,7 @@ async def pdf_chat(
             "chat_data": chat
         })
     except Exception as e:
-        logger.error(f"LangGraph execution failed: {e}")
+        logger.error(f"Chat workflow execution failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to generate AI response.")
 
     raw_answer = response["answer"]

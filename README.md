@@ -16,7 +16,7 @@
 
 ## 🏗️ How It Works
 
-Docent is built with a decoupled architecture: a **React 19 + Tailwind CSS** frontend communicating asynchronously with a **FastAPI + LangGraph + Pinecone** backend.
+Docent is built with a decoupled architecture: a **React 19 + Tailwind CSS** frontend communicating asynchronously with a **FastAPI + Pinecone** backend.
 
 ```mermaid
 flowchart TD
@@ -30,7 +30,7 @@ flowchart TD
         Chat["POST /chat"]
         Parser["Parser Service (PyMuPDF + Native Office XML)"]
         Retrieval["Hybrid Retrieval (Dense Vector + In-Memory BM25)"]
-        LangGraph["LangGraph Workflow"]
+        Orchestrator["Chat Orchestrator"]
     end
 
     subgraph Storage["Storage & External Services"]
@@ -48,8 +48,8 @@ flowchart TD
     Chat --> Retrieval
     Retrieval -->|Vector Search| Pinecone
     Retrieval -->|BM25 Search| SQLite
-    Retrieval -->|Reciprocal Rank Fusion| LangGraph
-    LangGraph --> Groq
+    Retrieval -->|Reciprocal Rank Fusion| Orchestrator
+    Orchestrator --> Groq
     Groq -->|Answer with Page Citations| Workspaces
 ```
 
@@ -89,7 +89,7 @@ This fuses dense Pinecone vector embeddings with in-memory BM25 lexical inverted
 ## 🛠️ Tech Stack
 
 - **Frontend**: React 19, Vite, Tailwind CSS v4, Three.js / React Force Graph, Lucide Icons
-- **Backend**: FastAPI, SQLAlchemy (Async), aiosqlite, LangGraph, LangChain Core
+- **Backend**: FastAPI, SQLAlchemy (Async), aiosqlite, LangChain Core
 - **Vector Database**: Pinecone Cloud (Serverless)
 - **LLM Inference**: Groq API
 - **Document Parsers**: PyMuPDF, RapidOCR ONNX, Native Python Zip/XML Parsers
