@@ -53,8 +53,13 @@
 - Verified: Deleted `langgraph` import and `StateGraph` assembly; direct `chat_node` call replaces `chat_workflow.ainvoke`; `langgraph` removed from `requirements.txt` and `README.md`; all 18 test groups in `backend/test_app.py` passed across all 5 workspaces; verified clean direct execution in a fresh virtual environment.
 
 ### Item 13: ARCH-02 - Eliminate Workspace Abstraction Leaks (COMPLETED)
-- Status: Fixed & verified.
+- Status: Fixed & committed (`917a08d`).
 - Verified: Standardized `on_upload` signatures across all 5 workspaces, removed `inspect.signature` from `upload_controller.py`, and decoupled `chat_controller.py` by dispatching deletion to `await ws_handler.on_delete(req.chat_id)`. All 18 test groups in `backend/test_app.py` passed successfully.
+
+### Item 14: SEC-06 - XML Entity Expansion & DTD Injection Defense in Office Documents (COMPLETED)
+- **Status**: Fixed & verified.
+- **Note**: Defense in depth. Python's bundled Expat already limits entity amplification, but OpenXML forbids DTDs, so we reject them outright.
+- **Verified**: Streaming 64 KB scan with 17-byte tail overlap in `validate_zip_archive()` rejects ASCII and UTF-16 LE/BE `<!DOCTYPE` / `<!ENTITY` signatures across `.xml` and `.rels` entries while enforcing size caps. All 5 SEC-06 tests and all 18 test groups in `backend/test_app.py` passed.
 
 
 

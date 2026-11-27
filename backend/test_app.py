@@ -416,6 +416,69 @@ def test_zip_bomb_protection_unit():
 
     print("      [Unit Test] Zip-bomb protection for DOCX/PPTX/XLSX strictly verified.", flush=True)
 
+def test_xml_entity_expansion_protection_unit():
+    print("      [Unit Test] Testing XML DOCTYPE/ENTITY protection for Office files (SEC-06)...", flush=True)
+    import zipfile
+    import io
+    from fastapi import HTTPException
+    from backend.app.services.parser_service import (
+        extract_docx_pages,
+        _extract_xlsx_internal
+    )
+
+    def _make_zip(entry_name: str, payload: bytes) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr(entry_name, payload)
+        return buf.getvalue()
+
+    # 1. .docx with <!DOCTYPE is rejected with 400
+    docx_doctype = _make_zip("word/document.xml", b'<?xml version="1.0"?><!DOCTYPE foo><w:document/>')
+    try:
+        extract_docx_pages(docx_doctype)
+        assert False, "Expected HTTPException 400 on DOCX <!DOCTYPE"
+    except HTTPException as e:
+        assert e.status_code == 400
+
+    # 2. .xlsx with <!ENTITY is rejected with 400
+    xlsx_entity = _make_zip("xl/sharedStrings.xml", b'<?xml version="1.0"?><!ENTITY lol "lol"><sst/>')
+    try:
+        _extract_xlsx_internal(xlsx_entity)
+        assert False, "Expected HTTPException 400 on XLSX <!ENTITY"
+    except HTTPException as e:
+        assert e.status_code == 400
+
+    # 3. UTF-16 encoded DOCTYPE payload is rejected with 400
+    utf16_doctype = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE foo><w:document/>'.encode("utf-16-le")
+    docx_utf16 = _make_zip("word/document.xml", utf16_doctype)
+    try:
+        extract_docx_pages(docx_utf16)
+        assert False, "Expected HTTPException 400 on UTF-16 <!DOCTYPE"
+    except HTTPException as e:
+        assert e.status_code == 400
+
+    # 4. Signature split across a 64 KB chunk boundary is rejected with 400
+    split_payload = b" " * (64 * 1024 - 4) + b"<!DOCTYPE foo><w:document/>"
+    docx_split = _make_zip("word/document.xml", split_payload)
+    try:
+        extract_docx_pages(docx_split)
+        assert False, "Expected HTTPException 400 on chunk-boundary split <!DOCTYPE"
+    except HTTPException as e:
+        assert e.status_code == 400
+
+    # 5. Normal Office file with XML comments and CDATA parses cleanly
+    normal_xml = (
+        b'<?xml version="1.0"?>'
+        b'<!-- standard XML comment -->'
+        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b'<w:body><w:p><w:r><w:t><![CDATA[Hello safe CDATA]]></w:t></w:r></w:p></w:body>'
+        b'</w:document>'
+    )
+    pages = extract_docx_pages(_make_zip("word/document.xml", normal_xml))
+    assert len(pages) == 1 and "Hello safe CDATA" in pages[0]["text"], f"Unexpected pages: {pages}"
+
+    print("      [Unit Test] XML DOCTYPE/ENTITY protection (SEC-06) strictly verified.", flush=True)
+
 def test_magic_bytes_protection_unit():
     print("      [Unit Test] Testing parse-based upload validation (SEC-03)...", flush=True)
     import io
@@ -710,6 +773,7 @@ def test_workflow():
     test_workspace_types_unit()
     asyncio.run(test_bg_process_pdf_session_isolation())
     test_zip_bomb_protection_unit()
+    test_xml_entity_expansion_protection_unit()
     test_magic_bytes_protection_unit()
     test_prompt_injection_delimiter_neutralization()
     asyncio.run(test_orphan_pinecone_cleanup_unit())
