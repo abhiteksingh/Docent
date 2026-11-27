@@ -54,13 +54,24 @@ def process_doc_pages(doc) -> list[dict]:
 MAX_DECOMPRESSED_TOTAL_BYTES = 50 * 1024 * 1024       # 50 MB total uncompressed
 MAX_DECOMPRESSED_FILE_BYTES = 20 * 1024 * 1024        # 20 MB max single uncompressed file inside zip
 MAX_ZIP_COMPRESSION_RATIO = 100.0                      # Max compression ratio (100:1)
+_XML_SCAN_CHUNK_SIZE = 64 * 1024                       # 64 KB streaming scan chunk
+_XML_FORBIDDEN_SIGNATURES = (
+    b"<!DOCTYPE",
+    b"<!ENTITY",
+    "<!DOCTYPE".encode("utf-16-le"),
+    "<!DOCTYPE".encode("utf-16-be"),
+    "<!ENTITY".encode("utf-16-le"),
+    "<!ENTITY".encode("utf-16-be"),
+)
 
 def validate_zip_archive(content_bytes: bytes, file_type: str = "archive") -> None:
     """
-    Validates zip archives (DOCX, PPTX, XLSX) against zip-bomb Denial of Service attacks:
+    Validates zip archives (DOCX, PPTX, XLSX) against zip-bomb Denial of Service
+    and XML DTD/entity expansion attacks:
     1. Total uncompressed size limit (50 MB)
     2. Single uncompressed file size limit (20 MB)
     3. Compression ratio threshold (>100:1)
+    4. Disallowed <!DOCTYPE / <!ENTITY declarations in .xml/.rels entries
     """
     try:
         with zipfile.ZipFile(io.BytesIO(content_bytes)) as z:
@@ -85,6 +96,33 @@ def validate_zip_archive(content_bytes: bytes, file_type: str = "archive") -> No
                         status_code=400,
                         detail=f"Compression ratio ({ratio:.1f}:1) for {file_type} exceeds safe threshold of {int(MAX_ZIP_COMPRESSION_RATIO)}:1 (possible zip bomb)."
                     )
+
+            total_streamed = 0
+            for info in z.infolist():
+                if not info.filename.lower().endswith((".xml", ".rels")):
+                    continue
+                entry_streamed = 0
+                tail = b""
+                with z.open(info, "r") as entry:
+                    while True:
+                        chunk = entry.read(_XML_SCAN_CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        entry_streamed += len(chunk)
+                        total_streamed += len(chunk)
+                        if entry_streamed > MAX_DECOMPRESSED_FILE_BYTES or total_streamed > MAX_DECOMPRESSED_TOTAL_BYTES:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Decompressed {file_type} size exceeds the {MAX_DECOMPRESSED_TOTAL_BYTES // (1024 * 1024)} MB limit."
+                            )
+                        combined = tail + chunk
+                        for sig in _XML_FORBIDDEN_SIGNATURES:
+                            if sig in combined:
+                                raise HTTPException(
+                                    status_code=400,
+                                    detail="Disallowed XML entity declaration or DOCTYPE detected in Office document."
+                                )
+                        tail = combined[-17:]
     except HTTPException:
         raise
     except zipfile.BadZipFile:

@@ -1,7 +1,7 @@
 import json
 import logging
 import re
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from groq import AsyncGroq
 from langchain_core.prompts import PromptTemplate
 
@@ -44,7 +44,10 @@ class GeneralChatWorkspace(BaseWorkspace):
         pages_data: List[dict],
         full_text: str,
         chunks: List[dict],
-        chat_title: str
+        chat_title: str,
+        table_data: Optional[List[dict]] = None,
+        row_meta: Optional[Dict[str, Any]] = None,
+        **kwargs: Any
     ) -> Dict[str, Any]:
         """Generates initial document outline and extracts entities in the background."""
         try:
