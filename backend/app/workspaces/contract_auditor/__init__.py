@@ -99,7 +99,10 @@ class ContractAuditorWorkspace(BaseWorkspace):
         pages_data: List[dict],
         full_text: str,
         chunks: List[dict],
-        chat_title: str
+        chat_title: str,
+        table_data: Optional[List[dict]] = None,
+        row_meta: Optional[Dict[str, Any]] = None,
+        **kwargs: Any
     ) -> Dict[str, Any]:
         """
         Scans contract chunks for missing standard commercial clauses and executes

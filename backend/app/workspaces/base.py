@@ -165,11 +165,21 @@ class BaseWorkspace(ABC):
         pages_data: List[dict],
         full_text: str,
         chunks: List[dict],
-        chat_title: str
+        chat_title: str,
+        table_data: Optional[List[dict]] = None,
+        row_meta: Optional[Dict[str, Any]] = None,
+        **kwargs: Any
     ) -> Dict[str, Any]:
         """
         Hook executed during asynchronous background ingestion.
         Pre-computes initial analysis metrics (e.g. study notes, outline, missing clauses).
+        """
+        pass
+
+    async def on_delete(self, chat_id: str) -> None:
+        """
+        Hook executed when a chat session is deleted.
+        Cleans up workspace-specific caches, resources, or temporary data.
         """
         pass
 

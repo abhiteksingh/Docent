@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config.settings import settings
 from backend.app.database.session import get_db, async_session
-import inspect
 from backend.app.repositories.chat_repository import SQLAlchemyChatRepository
 from backend.app.services.vector_service import PineconeVectorService
 from backend.app.services.parser_service import (
@@ -98,14 +97,14 @@ async def bg_process_pdf(
         # Delegate to modular workspace handler
         ws_handler = get_workspace(wt)
         if ws_handler:
-            sig = inspect.signature(ws_handler.on_upload)
-            if "table_data" in sig.parameters:
-                analysis_results = await ws_handler.on_upload(
-                    pages_data, full_text, chunks, chat.get("title") if chat else "Document",
-                    table_data=structured_rows, row_meta=total_rows_meta
-                )
-            else:
-                analysis_results = await ws_handler.on_upload(pages_data, full_text, chunks, chat.get("title") if chat else "Document")
+            analysis_results = await ws_handler.on_upload(
+                pages_data,
+                full_text,
+                chunks,
+                chat.get("title") if chat else "Document",
+                table_data=structured_rows,
+                row_meta=total_rows_meta
+            )
             await repo.update_chat_analysis_results(chat_id, json.dumps(analysis_results))
             logger.info(f"Background analysis completed via {ws_handler.__class__.__name__} for chat {chat_id}.")
 

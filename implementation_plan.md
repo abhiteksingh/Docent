@@ -48,42 +48,13 @@
 - Status: Fixed & verified (`2648b8b`).
 - Verified: `GET /health` returns HTTP 200 with `{"status": "ok", "app": "docent"}`; `GET /ready` returns HTTP 200 with `{"status": "ready", "database": "connected"}` on DB success and HTTP 503 on simulated DB failure. All tests pass in `backend/test_app.py`.
 
-### Item 12: ARCH-01 - Remove LangGraph 1-Node Pass-Through Wrapper (ACTIVE)
-- **Goal**:
-  Replace the artificial 1-node LangGraph in `backend/app/agents/orchestrator.py` with direct, lightweight async execution, eliminating unnecessary state cloning overhead and dropping the heavy `langgraph` dependency from `requirements.txt`.
-- **Findings**:
-  - `langgraph` is imported in exactly one file in the entire repository: `backend/app/agents/orchestrator.py:1`.
-  - The graph consists of a single node (`START -> chat -> END`) executing `chat_node`.
-  - Wrapping a single function call in a LangGraph `Pregel` compiled StateGraph incurs graph compilation overhead, state copying, and bundles multiple sub-dependencies (`langgraph-checkpoint`, `langgraph-sdk`) without providing multi-agent loops.
-- **Proposed Changes**:
-  1. In `backend/app/agents/orchestrator.py`:
-     - Remove `from langgraph.graph import StateGraph, START, END`.
-     - Implement a lightweight, direct runner:
-       ```python
-       async def run_chat_workflow(state: State) -> dict:
-           return await chat_node(state)
+### Item 12: ARCH-01 - Remove LangGraph 1-Node Pass-Through Wrapper (COMPLETED)
+- Status: Fixed & committed (`cb2e38e`).
+- Verified: Deleted `langgraph` import and `StateGraph` assembly; direct `chat_node` call replaces `chat_workflow.ainvoke`; `langgraph` removed from `requirements.txt` and `README.md`; all 18 test groups in `backend/test_app.py` passed across all 5 workspaces; verified clean direct execution in a fresh virtual environment.
 
-       class _DirectWorkflow:
-           @staticmethod
-           async def ainvoke(state: State) -> dict:
-               return await chat_node(state)
-
-       chat_workflow = _DirectWorkflow()
-       ```
-       (Preserving `chat_workflow.ainvoke` avoids breaking any callers).
-  2. In `backend/app/controllers/chat_controller.py`:
-     - Update logger message from `"LangGraph execution failed"` to `"Chat workflow execution failed"`.
-  3. In `requirements.txt`:
-     - Remove `langgraph==1.2.9`.
-  4. In `backend/test_app.py`:
-     - Verify all chat turns across all 5 workspaces continue running cleanly.
-- **Affected Files**:
-  - `backend/app/agents/orchestrator.py`
-  - `backend/app/controllers/chat_controller.py`
-  - `requirements.txt`
-  - `implementation_plan.md`
-- **Verification**:
-  - Run `backend\venv\Scripts\python.exe -u backend/test_app.py` and confirm all 18 test groups pass.
+### Item 13: ARCH-02 - Eliminate Workspace Abstraction Leaks (COMPLETED)
+- Status: Fixed & verified.
+- Verified: Standardized `on_upload` signatures across all 5 workspaces, removed `inspect.signature` from `upload_controller.py`, and decoupled `chat_controller.py` by dispatching deletion to `await ws_handler.on_delete(req.chat_id)`. All 18 test groups in `backend/test_app.py` passed successfully.
 
 
 

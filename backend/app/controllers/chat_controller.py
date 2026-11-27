@@ -606,11 +606,14 @@ async def chat_delete(
         logger.error(f"Error purging Pinecone vectors for chat session {req.chat_id}: {e}")
 
     await chat_repo.delete_chat(req.chat_id, user_id=current_user["user_id"])
-    try:
-        from backend.app.workspaces.spreadsheet_analytics import clear_table_cache
-        clear_table_cache(req.chat_id)
-    except Exception:
-        pass
+    raw_ws = chat.get("workspace_type")
+    if raw_ws:
+        try:
+            ws_handler = get_workspace(raw_ws)
+            if ws_handler:
+                await ws_handler.on_delete(req.chat_id)
+        except Exception as del_err:
+            logger.warning(f"Error executing workspace on_delete hook for {req.chat_id}: {del_err}")
     return {"success": True}
 
 

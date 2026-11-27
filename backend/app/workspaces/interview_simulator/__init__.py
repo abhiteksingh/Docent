@@ -1,18 +1,27 @@
 import logging
-from typing import List, Dict, Any
+import json
+from typing import List, Dict, Any, Optional
+from groq import AsyncGroq
 from langchain_core.prompts import PromptTemplate
 
+from backend.app.config.settings import settings
 from backend.app.workspaces.base import BaseWorkspace
 from backend.app.workspaces.types import WorkspaceType
 from backend.app.config.workspace_registry import IngestionConfig, RetrievalConfig
-from backend.app.workspaces.interview_simulator.prompts import DETECTIVE_PROMPT
+from backend.app.workspaces.interview_simulator.prompts import DETECTIVE_PROMPT, INITIAL_CV_AUDIT_PROMPT
 from backend.app.workspaces.interview_simulator.ats import (
     check_ats_structure,
     classify_seniority_tier,
     calculate_confidence_ratio
 )
 
-from backend.app.workspaces.interview_simulator.schemas import InterviewSimulatorSchema
+from backend.app.workspaces.interview_simulator.schemas import (
+    InterviewSimulatorSchema,
+    CVAnalysisSchema,
+    StarTargetItem,
+    StarFeedbackItem,
+    ConsistencyFlagItem
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,31 +44,130 @@ class InterviewSimulatorWorkspace(BaseWorkspace):
         weight_override=0.60
     )
 
-
     async def on_upload(
         self,
         pages_data: List[dict],
         full_text: str,
         chunks: List[dict],
-        chat_title: str
+        chat_title: str,
+        table_data: Optional[List[dict]] = None,
+        row_meta: Optional[Dict[str, Any]] = None,
+        **kwargs: Any
     ) -> Dict[str, Any]:
-        """Runs background ATS compliance scan and seniority classification."""
+        """Runs background ATS compliance scan and initial LLM candidate experience audit."""
+        # 1. Deterministic Python metrics (0 LLM tokens, guaranteed to run)
         try:
             ats_checklist = check_ats_structure(full_text)
             seniority_tier = classify_seniority_tier(full_text)
-            logger.info(f"InterviewSimulator on_upload completed: ATS score={ats_checklist['score']}, Seniority={seniority_tier}")
-            return {
-                "ats_checklist": ats_checklist,
-                "seniority_tier": seniority_tier,
-                "scores_history": []
-            }
         except Exception as e:
-            logger.error(f"InterviewSimulator.on_upload failed: {e}")
-            return {
-                "ats_checklist": {"score": 75, "sections": [], "metrics_found": 0, "recommendation": "Parsed"},
-                "seniority_tier": "Candidate",
-                "scores_history": []
+            logger.error(f"InterviewSimulator Python ATS scan failed: {e}")
+            ats_checklist = {
+                "score": 70,
+                "sections": [],
+                "missing_sections": [],
+                "missing_contact": False,
+                "non_linear_warning": False,
+                "encoding_warning": False,
+                "metrics_found": 0,
+                "recommendation": "Parsed"
             }
+            seniority_tier = "Candidate"
+
+        fallback_result = {
+            "audit_status": "ok",
+            "seniority_tier": seniority_tier,
+            "ats_checklist": ats_checklist,
+            "cv_analysis": {
+                "strengths": [
+                    "Identified relevant professional background.",
+                    "Demonstrated foundational core competencies."
+                ],
+                "gaps": [
+                    {
+                        "label": "Quantified Metrics",
+                        "severity": "MINOR",
+                        "rationale": "Add specific throughput, latency, or revenue impact numbers to strengthen bullet points."
+                    }
+                ],
+                "vague_claims": []
+            },
+            "star_targets": [
+                {
+                    "id": 1,
+                    "topic": "Key Achievement",
+                    "target_situation": "Describe a major challenge overcome during a recent project.",
+                    "coaching_tip": "Structure the narrative using Situation, Task, Action, Result with clear metrics."
+                }
+            ],
+            "star_feedback": [],
+            "consistency_flags": [],
+            "scores_history": []
+        }
+
+        # 2. Run single-pass initial CV audit via LLM with untrusted context isolation
+        try:
+            cv_snippet = full_text[:10000] if full_text else ""
+            if not cv_snippet.strip():
+                fallback_result["audit_status"] = "ok"
+                return fallback_result
+
+            groq_client = AsyncGroq(api_key=settings.groq_api_key)
+            formatted_prompt = INITIAL_CV_AUDIT_PROMPT.format(cv_text=cv_snippet)
+
+            parsed_audit = None
+            for attempt in range(2):
+                try:
+                    raw_res = await groq_client.chat.completions.create(
+                        model=settings.llm_model,
+                        messages=[{"role": "user", "content": formatted_prompt}],
+                        temperature=0.2,
+                        response_format={"type": "json_object"}
+                    )
+                    res_content = raw_res.choices[0].message.content.strip()
+                    parsed_audit = json.loads(res_content)
+                    break
+                except Exception as attempt_err:
+                    logger.warning(f"Initial CV audit attempt {attempt + 1} failed: {attempt_err}")
+
+            if parsed_audit and isinstance(parsed_audit, dict):
+                cv_analysis = parsed_audit.get("cv_analysis", {})
+                star_targets = parsed_audit.get("star_targets", [])
+
+                # Validate with Pydantic schemas
+                try:
+                    validated_cv = CVAnalysisSchema.model_validate(cv_analysis).model_dump()
+                except Exception:
+                    validated_cv = fallback_result["cv_analysis"]
+
+                validated_targets = []
+                if isinstance(star_targets, list):
+                    for idx, target in enumerate(star_targets):
+                        if isinstance(target, dict) and target.get("topic"):
+                            target["id"] = idx + 1
+                            try:
+                                validated_targets.append(StarTargetItem.model_validate(target).model_dump())
+                            except Exception:
+                                pass
+
+                logger.info(f"InterviewSimulator on_upload completed: ATS score={ats_checklist['score']}, Seniority={seniority_tier}")
+                return {
+                    "audit_status": "ok",
+                    "seniority_tier": seniority_tier,
+                    "ats_checklist": ats_checklist,
+                    "cv_analysis": validated_cv if validated_cv.get("strengths") else fallback_result["cv_analysis"],
+                    "star_targets": validated_targets if validated_targets else fallback_result["star_targets"],
+                    "star_feedback": [],
+                    "consistency_flags": [],
+                    "scores_history": []
+                }
+
+            fallback_result["audit_status"] = "failed"
+            return fallback_result
+
+        except Exception as outer_err:
+            logger.error(f"InterviewSimulator.on_upload LLM audit failed gracefully: {outer_err}")
+            fallback_result["audit_status"] = "failed"
+            return fallback_result
 
     def build_chat_prompt(self, state: Dict[str, Any], history_text: str) -> tuple[str, float, int]:
         prompt = PromptTemplate(template=DETECTIVE_PROMPT, input_variables=["context", "question", "history"])
@@ -111,21 +219,30 @@ class InterviewSimulatorWorkspace(BaseWorkspace):
     ) -> Dict[str, Any]:
         """Computes verbal hedging confidence ratio and updates round scorecard history."""
         confidence_ratio = calculate_confidence_ratio(question)
+        # Scaled to integer 0-100 so SVG chart displays properly without flatlining
+        scaled_confidence = int(confidence_ratio * 100)
         scores_history = existing_results.get("scores_history", [])
 
-        if isinstance(json_data, dict):
-            if "scores" in json_data:
-                new_round = {
-                    "round": len(scores_history) + 1,
-                    "communication_clarity": json_data["scores"].get("communication_clarity", 80),
-                    "technical_depth": json_data["scores"].get("technical_depth", 80),
-                    "star_completeness": json_data["scores"].get("star_completeness", 80),
-                    "confidence_ratio": confidence_ratio
-                }
-                scores_history.append(new_round)
-                existing_results["scores_history"] = scores_history
-                json_data["scores_history"] = scores_history
+        # Record interview round metrics
+        clarity = 80
+        depth = 80
+        star_comp = 80
+        if isinstance(json_data, dict) and "scores" in json_data and isinstance(json_data["scores"], dict):
+            clarity = json_data["scores"].get("communication_clarity", 80)
+            depth = json_data["scores"].get("technical_depth", 80)
+            star_comp = json_data["scores"].get("star_completeness", 80)
 
+        new_round = {
+            "round": len(scores_history) + 1,
+            "communication_clarity": clarity,
+            "technical_depth": depth,
+            "star_completeness": star_comp,
+            "confidence_ratio": scaled_confidence
+        }
+        scores_history.append(new_round)
+        existing_results["scores_history"] = scores_history
+
+        if isinstance(json_data, dict):
             if "star_feedback" in json_data and isinstance(json_data["star_feedback"], list):
                 valid_feedback = [
                     f for f in json_data["star_feedback"]
@@ -138,10 +255,16 @@ class InterviewSimulatorWorkspace(BaseWorkspace):
                 existing_results["star_feedback"] = valid_feedback
 
             if "consistency_flags" in json_data and isinstance(json_data["consistency_flags"], list):
-                valid_flags = [
-                    fl for fl in json_data["consistency_flags"]
-                    if (isinstance(fl, str) and fl.strip()) or (isinstance(fl, dict) and fl.get("claim") and str(fl["claim"]).strip())
-                ]
+                valid_flags = []
+                for fl in json_data["consistency_flags"]:
+                    if isinstance(fl, str) and fl.strip():
+                        valid_flags.append({"claim": fl.strip(), "status": "FLAG", "citation": None})
+                    elif isinstance(fl, dict) and fl.get("claim") and str(fl["claim"]).strip():
+                        valid_flags.append({
+                            "claim": str(fl["claim"]).strip(),
+                            "status": fl.get("status", "FLAG"),
+                            "citation": fl.get("citation")
+                        })
                 existing_results["consistency_flags"] = valid_flags
 
             if "cv_analysis" in json_data and isinstance(json_data["cv_analysis"], dict):
@@ -151,3 +274,4 @@ class InterviewSimulatorWorkspace(BaseWorkspace):
             json_data["ats_checklist"] = existing_results["ats_checklist"]
 
         return existing_results
+
