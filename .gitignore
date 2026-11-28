@@ -61,4 +61,6 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
-.agents/
+.agents/*
+!.agents/AGENTS.md
+!.agents/agents/
