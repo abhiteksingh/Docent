@@ -8,21 +8,22 @@ function ScrollReveal({ children, className = "", delay = 0, duration = 800, thr
   const [isVisible, setVisible] = useState(false);
 
   useEffect(() => {
+    const node = domRef.current;
     const observer = new IntersectionObserver(entries => {
       entries.forEach(entry => {
         if (entry.isIntersecting) {
           setVisible(true);
-          observer.unobserve(domRef.current);
+          if (node) observer.unobserve(node);
         }
       });
     }, { threshold });
     
-    if (domRef.current) {
-      observer.observe(domRef.current);
+    if (node) {
+      observer.observe(node);
     }
     
     return () => {
-      if (domRef.current) observer.unobserve(domRef.current);
+      if (node) observer.unobserve(node);
     };
   }, [threshold]);
 
@@ -61,7 +62,9 @@ function TypewriterWord({ word = "anything." }) {
         setDisplayedText(word.slice(0, displayedText.length - 1));
       }, 65);
     } else if (isDeleting && displayedText.length === 0) {
-      setIsDeleting(false);
+      timer = setTimeout(() => {
+        setIsDeleting(false);
+      }, 130);
     }
 
     return () => clearTimeout(timer);
@@ -83,13 +86,12 @@ function LandingPage({ onStartChat }) {
   const [contactSent, setContactSent] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
-  const handleLaunchWorkspace = (route, title) => {
+  const handleLaunchWorkspace = (route) => {
     if (user) {
       onStartChat(route);
     } else {
       openAuthModal({
         targetRoute: route.path,
-        message: `Sign in to launch ${title}`,
       });
     }
   };
@@ -131,19 +133,6 @@ function LandingPage({ onStartChat }) {
     { quote: "Brings extreme confidence to our policy reviews. No more reading text guides for hours.", name: "Sophia A.", role: "HR Director" },
     { quote: "Docent changed the way we audit complex legal and financial documents.", name: "Tom W.", role: "Venture Analyst" }
   ];
-
-  const [activeTabLogs, setActiveTabLogs] = useState([]);
-
-  // Generate mock logs for visualization
-  useEffect(() => {
-    const events = {
-      Auditor: ["Scanning parent chunks...", "Checking 10 commercial safeguards...", "Evaluating 4-axis compliance radar..."],
-      Learning: ["Indexing hierarchical concepts...", "Calculating SM-2 retrievability decay...", "Queueing flashcards for review..."],
-      Sandbox: ["Reading CSV dataset...", "Running 150-iteration Monte Carlo...", "Evaluating Goal-Seek solver convergence..."],
-      Simulator: ["Auditing ATS section structure...", "Evaluating verbal hedging ratio...", "Calibrating interviewer persona rigor..."]
-    };
-    setActiveTabLogs(events[activeWorkTab] || []);
-  }, [activeWorkTab]);
 
   return (
     <div className="min-h-screen bg-[#0B0E14] text-[#DDE6ED] relative overflow-x-hidden font-sans select-text">

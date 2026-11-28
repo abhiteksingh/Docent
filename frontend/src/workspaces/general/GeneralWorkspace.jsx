@@ -1,14 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import UploadZone from '../../components/UploadZone';
 import MessageList from '../../components/MessageList';
 import GeneralSideBar from './GeneralSideBar';
 import EntityExtractorClipboard from './EntityExtractorClipboard';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE, { authFetch } from '../../api';
+import API_BASE, { authFetch, parseErrorDetail, formatDropRejectionError } from '../../api';
 import { streamChat } from '../../stream';
 
-function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
+function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome }) {
   const [question, setQuestion] = useState("");
   const [uploading, setUploading] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
@@ -29,18 +29,25 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
 
   const [activePanel, setActivePanel] = useState(null); // null | "clipboard" | "entities"
 
-  useEffect(() => {
+  const [prevChatId, setPrevChatId] = useState(chatId);
+  const [prevAnalysisJson, setPrevAnalysisJson] = useState(undefined);
+
+  if (chatId !== prevChatId) {
+    setPrevChatId(chatId);
+    setQuestion("");
     setError(null);
     setSelectedCitation(null);
     setContextChip(null);
     setActivePanel(null);
-  }, [chatId]);
+  }
 
   // Load persisted pinned items from SQLite analysis_results_json
-  useEffect(() => {
-    if (currentChat && currentChat.analysis_results_json) {
+  const analysisJson = currentChat?.analysis_results_json || null;
+  if (analysisJson !== prevAnalysisJson) {
+    setPrevAnalysisJson(analysisJson);
+    if (analysisJson) {
       try {
-        const parsed = JSON.parse(currentChat.analysis_results_json);
+        const parsed = JSON.parse(analysisJson);
         if (Array.isArray(parsed.pinned_responses)) {
           setClipboardItems(parsed.pinned_responses);
         } else if (Array.isArray(parsed.clipboard_items)) {
@@ -55,7 +62,7 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
     } else {
       setClipboardItems([]);
     }
-  }, [chatId, currentChat?.analysis_results_json]);
+  }
 
   const persistClipboard = async (newItems) => {
     if (!chatId) return;
@@ -95,6 +102,7 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
   };
 
   const onDrop = async (acceptedFiles) => {
+    if (!acceptedFiles || acceptedFiles.length === 0) return;
     setUploading(true);
     setError(null);
 
@@ -104,15 +112,16 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
         formData.append("files", file);
       });
 
-      const response = await authFetch(`${API_BASE}/upload?workspace_type=chat`, {
+      const response = await authFetch(`${API_BASE}/upload?workspace_type=general-workspace`, {
         method: "POST",
-        body: formData
+        body: formData,
+        timeoutMs: 120000
       });
 
-      const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.detail || "Failed to parse PDF document.");
+        throw new Error(await parseErrorDetail(response, "Failed to parse document."));
       }
+      const data = await response.json();
 
       setChatId(data.chat_id);
       setMessages([]);
@@ -121,7 +130,7 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
           chat_id: data.chat_id,
           title: data.title,
           status: data.status,
-          workspace_type: "chat"
+          workspace_type: "general-workspace"
         },
         ...prev
       ]);
@@ -137,6 +146,8 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
 
   const { getRootProps, getInputProps } = useDropzone({
     onDrop,
+    onDropRejected: (rejections) => setError(formatDropRejectionError(rejections)),
+    maxSize: 20 * 1024 * 1024,
     accept: { 
       "application/pdf": [".pdf"],
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
@@ -297,6 +308,7 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
         setMessages={setMessages}
         onNavigateHome={onNavigateHome}
         onDrop={onDrop}
+        setError={setError}
       />
 
       {/* Main Workspace Area with Tool Selector & Smooth Slideout Drawer */}
@@ -361,18 +373,18 @@ function GeneralWorkspace({ chatId, setChatId, messages, setMessages, chats, set
 
         {/* Always Centered and Spacious Chat Feed */}
         <div className="flex-grow flex flex-col h-full overflow-hidden">
-          <div className="h-16 border-b border-[#2A2A2A] px-6 flex items-center justify-between bg-[#161616]/40 select-none shrink-0">
-            <div className="flex items-center gap-3">
-              <span className="font-mono text-xs text-white font-medium">
+          <div className="h-16 border-b border-[#2A2A2A] px-6 flex items-center justify-between gap-4 bg-[#161616]/40 select-none shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="font-mono text-xs text-white font-medium truncate min-w-0">
                 {chatId ? chats.find(c => c.chat_id === chatId)?.title : "General Workspace"}
               </span>
               {chatId && !isProcessing && !isFailed && (
-                <span className="bg-[#4C8DFF]/10 border border-[#4C8DFF]/20 text-[#4C8DFF] text-[10px] font-mono px-2 py-0.5 rounded-full font-semibold">
+                <span className="bg-[#4C8DFF]/10 border border-[#4C8DFF]/20 text-[#4C8DFF] text-[10px] font-mono px-2 py-0.5 rounded-full font-semibold shrink-0">
                   General RAG ✓
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-4 shrink-0">
               <button onClick={onNavigateHome} className="text-xs text-[#9A9A9A] hover:text-white transition cursor-pointer">
                 Go Home
               </button>

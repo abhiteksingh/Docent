@@ -1,12 +1,12 @@
-import { useState, useEffect } from 'react';
-import API_BASE, { authFetch } from '../../api';
+import { useEffect } from 'react';
+import API_BASE, { authFetch, parseErrorDetail } from '../../api';
 
 const capitalizeTitle = (str = "") => {
   if (!str) return "Resume";
   return str.charAt(0).toUpperCase() + str.slice(1);
 };
 
-function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMessages, onNavigateHome, onDrop }) {
+function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMessages, onDrop, setError = null }) {
   useEffect(() => {
     async function fetchChats() {
       try {
@@ -20,7 +20,7 @@ function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMess
       }
     }
     fetchChats();
-  }, []); // Only fetch on mount to prevent duplicate fetching on selection changes
+  }, [setChats]);
 
   const handleChatSelect = async (selectedId) => {
     try {
@@ -47,11 +47,16 @@ function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMess
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await authFetch(`${API_BASE}/delete`, {
+      const response = await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
       });
+      if (!response.ok) {
+        const msg = await parseErrorDetail(response, "Failed to delete chat.");
+        if (setError) setError(msg);
+        return;
+      }
       setChats(prev => prev.filter(chat => chat.chat_id !== chatIdToDelete));
       if (chatId === chatIdToDelete) {
         setChatId("");
@@ -59,6 +64,7 @@ function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMess
       }
     } catch (error) {
       console.error(error);
+      if (setError) setError(error?.message || "Failed to delete chat.");
     }
   };
 
@@ -121,16 +127,22 @@ function InterviewSimulatorSideBar({ chats, chatId, setChats, setChatId, setMess
                     <span className="text-[8px] font-bold text-[#9A958F] uppercase flex items-center gap-1">
                       <span>ATS STRUCTURE SCORE</span>
                     </span>
-                    <span className={`text-[10px] font-bold ${atsChecklist.score >= 70 ? 'text-green-500' : 'text-red-500'}`}>{atsChecklist.score}/100</span>
+                    <span className={`text-[10px] font-bold ${(atsChecklist.score ?? 80) >= 70 ? 'text-green-500' : 'text-red-500'}`}>
+                      {atsChecklist.score ?? 80}/100
+                    </span>
                   </div>
                   <div className="space-y-1.5 text-[8px]">
                     <div className="flex items-center justify-between">
                       <span className="text-zinc-400">Sections Layout</span>
-                      <span className="font-bold">{atsChecklist.missing_sections.length === 0 ? "✓ PASS" : `✕ MISSING ${atsChecklist.missing_sections.length}`}</span>
+                      <span className="font-bold">
+                        {(atsChecklist.missing_sections || []).length === 0 
+                          ? "✓ PASS" 
+                          : `✕ MISSING ${(atsChecklist.missing_sections || []).length}`}
+                      </span>
                     </div>
-                    {atsChecklist.missing_sections.length > 0 && (
+                    {(atsChecklist.missing_sections || []).length > 0 && (
                       <div className="text-[7px] text-red-400 pl-2 leading-tight">
-                        Missing: {atsChecklist.missing_sections.join(", ")}
+                        Missing: {(atsChecklist.missing_sections || []).join(", ")}
                       </div>
                     )}
                     <div className="flex items-center justify-between">

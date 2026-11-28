@@ -26,11 +26,13 @@ function App() {
   const navigateTo = (route) => navigate(route.path)
 
   // Reset workspace state on route change to maintain strict workspace isolation
-  useEffect(() => {
+  const [prevPath, setPrevPath] = useState(location.pathname)
+  if (location.pathname !== prevPath) {
+    setPrevPath(location.pathname)
     setChatId("")
     setMessages([])
     setChats([])
-  }, [location.pathname])
+  }
 
   // Poll for updates if any chat is still processing in the background
   useEffect(() => {

@@ -1,4 +1,4 @@
-import API_BASE from './api';
+import API_BASE, { getAuthHeaders, notifyUnauthorized, parseErrorDetail } from './api';
 
 /**
  * Consumes the /chat/stream SSE endpoint and dispatches real-time events.
@@ -38,22 +38,38 @@ export async function streamChat(arg1, arg2 = {}) {
 
   const { onToken, onCitations, onAnalysis, onError, onDone } = handlers;
 
+  let connectTimer = null;
+  let didTimeout = false;
   try {
-    const { getAuthHeaders } = await import('./api');
     const authHeaders = await getAuthHeaders();
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    if (controller) {
+      connectTimer = setTimeout(() => {
+        didTimeout = true;
+        controller.abort();
+      }, 60000);
+    }
 
     const response = await fetch(`${API_BASE}/chat/stream`, {
       method: "POST",
+      ...(controller ? { signal: controller.signal } : {}),
       headers: {
         "Content-Type": "application/json",
         ...authHeaders
       },
       body: JSON.stringify(payload)
     });
+    if (connectTimer !== null) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
 
     if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`Server returned HTTP ${response.status}: ${errText}`);
+      if (response.status === 401) {
+        notifyUnauthorized();
+      }
+      const detail = await parseErrorDetail(response, `Server returned HTTP ${response.status}`);
+      throw new Error(detail);
     }
 
     const reader = response.body.getReader();
@@ -97,8 +113,12 @@ export async function streamChat(arg1, arg2 = {}) {
 
     if (onDone) onDone();
   } catch (err) {
+    if (connectTimer !== null) clearTimeout(connectTimer);
     console.error("Stream read failure:", err);
-    if (onError) onError(err.message);
+    const message = (didTimeout || err?.name === "AbortError")
+      ? "Connection timed out. Please try again."
+      : err.message;
+    if (onError) onError(message);
     if (onDone) onDone();
   }
 }

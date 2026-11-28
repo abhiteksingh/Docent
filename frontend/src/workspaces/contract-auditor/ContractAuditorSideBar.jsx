@@ -1,12 +1,12 @@
-import { useState, useEffect } from 'react';
-import API_BASE, { authFetch } from '../../api';
+import { useEffect } from 'react';
+import API_BASE, { authFetch, parseErrorDetail } from '../../api';
 
 const capitalizeTitle = (str = "") => {
   if (!str) return "Document";
   return str.charAt(0).toUpperCase() + str.slice(1);
 };
 
-function ContractAuditorSideBar({ chats, chatId, setChats, setChatId, setMessages, onNavigateHome, onDrop, onSelectClause, onSelectMissingClause, onExportPackage, onRunDeepAudit }) {
+function ContractAuditorSideBar({ chats, chatId, setChats, setChatId, setMessages, onDrop, onSelectClause, onSelectMissingClause, onRunDeepAudit, setError = null }) {
   useEffect(() => {
     async function fetchChats() {
       try {
@@ -47,11 +47,16 @@ function ContractAuditorSideBar({ chats, chatId, setChats, setChatId, setMessage
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await authFetch(`${API_BASE}/delete`, {
+      const response = await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
       });
+      if (!response.ok) {
+        const msg = await parseErrorDetail(response, "Failed to delete chat.");
+        if (setError) setError(msg);
+        return;
+      }
       setChats(prev => prev.filter(chat => chat.chat_id !== chatIdToDelete));
       if (chatId === chatIdToDelete) {
         setChatId("");
@@ -59,6 +64,7 @@ function ContractAuditorSideBar({ chats, chatId, setChats, setChatId, setMessage
       }
     } catch (error) {
       console.error(error);
+      if (setError) setError(error?.message || "Failed to delete chat.");
     }
   };
 

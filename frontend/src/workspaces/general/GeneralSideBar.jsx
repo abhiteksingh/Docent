@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import API_BASE, { authFetch } from '../../api';
+import API_BASE, { authFetch, parseErrorDetail } from '../../api';
 
 const capitalizeTitle = (str = "") => {
   if (!str) return "Document";
@@ -15,12 +15,12 @@ const getFileInfo = (title = "") => {
   return { icon: "📄", type: "PDF Document" };
 };
 
-function GeneralSideBar({ chats, chatId, setChats, setChatId, setMessages, onNavigateHome, onDrop }) {
+function GeneralSideBar({ chats, chatId, setChats, setChatId, setMessages, onDrop, setError = null }) {
 
   useEffect(() => {
     async function fetchChats() {
       try {
-        const response = await authFetch(`${API_BASE}/chats?workspace_type=chat`);
+        const response = await authFetch(`${API_BASE}/chats?workspace_type=general-workspace`);
         if (response.ok) {
           const data = await response.json();
           setChats(data.chats);
@@ -30,7 +30,7 @@ function GeneralSideBar({ chats, chatId, setChats, setChatId, setMessages, onNav
       }
     }
     fetchChats();
-  }, []);  // only fetch on mount; setChats prop keeps the list in sync after uploads and deletes
+  }, [setChats]);
 
   const handleChatSelect = async (selectedId) => {
     try {
@@ -57,11 +57,16 @@ function GeneralSideBar({ chats, chatId, setChats, setChatId, setMessages, onNav
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await authFetch(`${API_BASE}/delete`, {
+      const response = await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
       });
+      if (!response.ok) {
+        const msg = await parseErrorDetail(response, "Failed to delete chat.");
+        if (setError) setError(msg);
+        return;
+      }
       setChats(prev => prev.filter(chat => chat.chat_id !== chatIdToDelete));
       if (chatId === chatIdToDelete) {
         setChatId("");
@@ -69,6 +74,7 @@ function GeneralSideBar({ chats, chatId, setChats, setChatId, setMessages, onNav
       }
     } catch (error) {
       console.error(error);
+      if (setError) setError(error?.message || "Failed to delete chat.");
     }
   };
 
