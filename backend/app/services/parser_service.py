@@ -545,13 +545,18 @@ def split_parent_child_by_page(pages: list[dict], config: IngestionConfig = None
     c_size = config.child_chunk_size if config else settings.child_chunk_size
     c_overlap = config.child_chunk_overlap if config else settings.child_chunk_overlap
 
+    sentence_separators = ["\n\n", "\n", ". ", "? ", "! ", " ", ""]
     parent_splitter = RecursiveCharacterTextSplitter(
         chunk_size=p_size,
-        chunk_overlap=p_overlap
+        chunk_overlap=p_overlap,
+        separators=sentence_separators,
+        keep_separator="end",
     )
     child_splitter = RecursiveCharacterTextSplitter(
         chunk_size=c_size,
-        chunk_overlap=c_overlap
+        chunk_overlap=c_overlap,
+        separators=sentence_separators,
+        keep_separator="end",
     )
     chunk_mappings = []
     for page_data in pages:

@@ -192,6 +192,7 @@ class SpreadsheetAnalyticsWorkspace(BaseWorkspace):
             return {
                 "variables": sheet_metrics["variables"],
                 "outliers": sheet_metrics["outliers"],
+                "total_outliers": sheet_metrics.get("total_outliers", len(sheet_metrics["outliers"])),
                 "forecast": sheet_metrics["forecast"],
                 "target_metric": sheet_metrics.get("target_metric", ""),
                 "baseline_total": sheet_metrics.get("baseline_total", 0.0),

@@ -479,6 +479,48 @@ def test_xml_entity_expansion_protection_unit():
 
     print("      [Unit Test] XML DOCTYPE/ENTITY protection (SEC-06) strictly verified.", flush=True)
 
+async def test_docent_sales_analytics_expected_values():
+    print("      [Unit Test] Verifying Spreadsheet Analytics metrics on docent_sales_test.xlsx...", flush=True)
+    from backend.app.services.parser_service import extract_spreadsheet_payload
+    from backend.app.workspaces.spreadsheet_analytics.engine import analyze_spreadsheet_data
+
+    xlsx_path = os.path.join(os.path.dirname(__file__), "docent_sales_test.xlsx")
+    with open(xlsx_path, "rb") as f:
+        raw_bytes = f.read()
+
+    _, structured_rows, _ = await extract_spreadsheet_payload([("docent_sales_test.xlsx", raw_bytes)])
+    res = analyze_spreadsheet_data(structured_rows=structured_rows)
+
+    assert res["target_metric"] == "revenue", f"Expected target_metric 'revenue', got {res['target_metric']}"
+    assert abs(res["baseline_total"] - 10620772.43) < 0.05, f"Baseline mismatch: {res['baseline_total']}"
+    scaled_072 = round(res["baseline_total"] * 0.72, 2)
+    assert abs(scaled_072 - 7646956.15) < 0.05, f"Scaled 0.72x mismatch: {scaled_072}"
+
+    # Verify outliers count: 65 total (unit_price 19, revenue 14, cost 16, profit 16), 20 shown
+    assert len(res["outliers"]) == 20, f"Expected 20 capped outliers, got {len(res['outliers'])}"
+    assert res["total_outliers"] == 65, f"Expected 65 total_outliers, got {res['total_outliers']}"
+    by_col = {}
+    for o in res["outliers"]:
+        by_col[o["column"]] = o["total_outliers"]
+    assert by_col == {"unit_price": 19, "revenue": 14, "cost": 16, "profit": 16}, f"Per-col outlier mismatch: {by_col}"
+
+    # Verify distribution clips extreme outliers above IQR fence without changing baseline_total
+    assert res["distribution"]["clipped_above_count"] > 0, "Expected extreme revenue rows clipped from histogram bins"
+
+    # Verify Pearson and Spearman correlations with revenue
+    rev_corrs = {c["column"]: c for c in res["correlations"]["revenue"]}
+    assert abs(rev_corrs["cost"]["r"] - 0.999) < 0.002
+    assert abs(rev_corrs["profit"]["r"] - 0.995) < 0.002
+    assert abs(rev_corrs["unit_price"]["r"] - 0.212) < 0.002
+    assert abs(rev_corrs["units"]["r"] - 0.090) < 0.002
+    assert abs(rev_corrs["discount_pct"]["r"] - 0.001) < 0.002
+
+    assert abs(rev_corrs["unit_price"]["spearman_r"] - 0.814) < 0.005
+    assert abs(rev_corrs["units"]["spearman_r"] - 0.183) < 0.005
+    assert abs(rev_corrs["discount_pct"]["spearman_r"] - (-0.043)) < 0.005
+
+    print("      [Unit Test] docent_sales_test.xlsx analytics metrics strictly verified.", flush=True)
+
 def test_magic_bytes_protection_unit():
     print("      [Unit Test] Testing parse-based upload validation (SEC-03)...", flush=True)
     import io
@@ -764,6 +806,34 @@ async def test_bm25_threadpool_offloading_unit():
     assert citations[0]["page"] == 1
     print("      [Unit Test] BM25 threadpool offloading verified.", flush=True)
 
+async def test_release_chat_lock_unit():
+    print("      [Unit Test] Testing release_chat_lock cleanup (REL-01)...", flush=True)
+    from backend.app.database.locks import _CHAT_LOCKS, get_chat_lock, release_chat_lock
+
+    lock_a = await get_chat_lock("rel01-chat-a")
+    assert "rel01-chat-a" in _CHAT_LOCKS
+    await release_chat_lock("rel01-chat-a")
+    assert "rel01-chat-a" not in _CHAT_LOCKS
+
+    lock_b = await get_chat_lock("rel01-chat-b")
+    assert "rel01-chat-b" in _CHAT_LOCKS
+    assert lock_b is not lock_a
+    await release_chat_lock("rel01-chat-b")
+    print("      [Unit Test] release_chat_lock cleanup (REL-01) verified.", flush=True)
+
+def test_sentence_aware_chunking_unit():
+    print("      [Unit Test] Testing sentence-aware chunking separators...", flush=True)
+    from backend.app.services.parser_service import split_parent_child_by_page
+    from backend.app.config.workspace_registry import IngestionConfig
+
+    cfg = IngestionConfig(parent_chunk_size=120, parent_chunk_overlap=0, child_chunk_size=45, child_chunk_overlap=0)
+    pages = [{"page": 1, "text": "First sentence ends here. Second sentence starts here. Third sentence.", "filename": "doc.txt"}]
+    chunks = split_parent_child_by_page(pages, cfg)
+    assert len(chunks) >= 2
+    assert chunks[0]["child"].endswith("."), f"Expected chunk to end with '.', got: {chunks[0]['child']!r}"
+    assert not chunks[1]["child"].startswith("."), f"Unexpected leading '.' in next chunk: {chunks[1]['child']!r}"
+    print("      [Unit Test] Sentence-aware chunking separators verified.", flush=True)
+
 def test_workflow():
     # Setup test DB tables
     asyncio.run(init_test_db())
@@ -774,11 +844,14 @@ def test_workflow():
     asyncio.run(test_bg_process_pdf_session_isolation())
     test_zip_bomb_protection_unit()
     test_xml_entity_expansion_protection_unit()
+    asyncio.run(test_docent_sales_analytics_expected_values())
     test_magic_bytes_protection_unit()
     test_prompt_injection_delimiter_neutralization()
     asyncio.run(test_orphan_pinecone_cleanup_unit())
     asyncio.run(test_stuck_chats_startup_reconciliation_unit())
     asyncio.run(test_bm25_threadpool_offloading_unit())
+    asyncio.run(test_release_chat_lock_unit())
+    test_sentence_aware_chunking_unit()
 
     print("[3/15] Creating TestClient...", flush=True)
     client = TestClient(app)
@@ -789,6 +862,30 @@ def test_workflow():
     health_data = health_resp.json()
     assert health_data["status"] == "ok"
     assert health_data["app"] == "docent"
+    assert health_resp.headers.get("x-content-type-options") == "nosniff"
+    assert health_resp.headers.get("x-frame-options") == "DENY"
+    assert health_resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert "camera=()" in health_resp.headers.get("permissions-policy", "")
+
+    # SEC-07: Verify CORS preflight allows GET/POST/DELETE + Authorization/Content-Type and rejects PUT
+    preflight_ok = client.options(
+        "/chats",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
+    )
+    assert preflight_ok.status_code == 200
+    assert "POST" in preflight_ok.headers.get("access-control-allow-methods", "")
+    preflight_bad = client.options(
+        "/chats",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "PUT",
+        },
+    )
+    assert preflight_bad.status_code == 400
 
     ready_resp = client.get("/ready")
     assert ready_resp.status_code == 200, f"Expected 200 from /ready, got {ready_resp.status_code}"
@@ -1353,6 +1450,8 @@ def test_workflow():
 
     res_no_auth_chats = client.get("/chats")
     assert res_no_auth_chats.status_code == 401
+    assert res_no_auth_chats.headers.get("x-content-type-options") == "nosniff"
+    assert res_no_auth_chats.headers.get("x-frame-options") == "DENY"
 
     res_no_auth_msg = client.post("/messages", json={"chat_id": alice_chat_id})
     assert res_no_auth_msg.status_code == 401

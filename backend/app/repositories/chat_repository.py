@@ -142,6 +142,9 @@ class SQLAlchemyChatRepository:
             del_stmt = delete(Chat).where(Chat.id.in_(expired_ids))
             await self.session.execute(del_stmt)
             await self.session.commit()
+            from backend.app.database.locks import release_chat_lock
+            for cid in expired_ids:
+                await release_chat_lock(cid)
         return len(expired_ids)
  
     async def update_chat_status(self, chat_id: str, status: str) -> None:
