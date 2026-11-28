@@ -46,6 +46,7 @@ frontend/.vite/
 *.sqlite3
 backend/chat.db
 backend/vectorstores/
+backend/storage/
 
 # Internal Documentation & Scratch Files
 docs/

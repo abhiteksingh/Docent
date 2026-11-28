@@ -57,9 +57,60 @@
 - Verified: Standardized `on_upload` signatures across all 5 workspaces, removed `inspect.signature` from `upload_controller.py`, and decoupled `chat_controller.py` by dispatching deletion to `await ws_handler.on_delete(req.chat_id)`. All 18 test groups in `backend/test_app.py` passed successfully.
 
 ### Item 14: SEC-06 - XML Entity Expansion & DTD Injection Defense in Office Documents (COMPLETED)
-- **Status**: Fixed & verified.
+- **Status**: Fixed & verified (`304a877`).
 - **Note**: Defense in depth. Python's bundled Expat already limits entity amplification, but OpenXML forbids DTDs, so we reject them outright.
 - **Verified**: Streaming 64 KB scan with 17-byte tail overlap in `validate_zip_archive()` rejects ASCII and UTF-16 LE/BE `<!DOCTYPE` / `<!ENTITY` signatures across `.xml` and `.rels` entries while enforcing size caps. All 5 SEC-06 tests and all 18 test groups in `backend/test_app.py` passed.
+
+### Item 15: OPS-04 - Frontend Verification & Build Audit (COMPLETED)
+- **Status**: Audited.
+- **Verified**:
+  - `npm --prefix frontend test` (`vitest run`): 4/4 files, 27/27 tests passed.
+  - `npm --prefix frontend run build` (`vite build`): built cleanly in 402ms (`dist/assets/index-BbNpufvA.js` 729.67 kB).
+  - `npm --prefix frontend run lint` (`eslint .`): fixed 61 errors & 9 warnings in follow-up; now 0 errors, 0 warnings.
+  - `backend/tests/test_phase_3.py`: failed on stale `sqlite+aiosqlite:///:memory:` setup (`no such table: chats`), superseded by `backend/test_app.py`.
+
+### Item 16: ANALYTICS-01 & UI-01 - Spreadsheet Analytics & MessageBubble Fixes (COMPLETED)
+- **Status**: Fixed & verified (uncommitted).
+- **Verified**:
+  - `total_outliers` (`65` across 4 columns) and `Showing 20 of 65` header from unified source.
+  - Histogram bins clipped to IQR upper fence (`Q3 + 1.5 * IQR`) with hidden-values note; unclipped totals preserved.
+  - Added Spearman rank correlation (`spearman_r`), `"Outlier Skew"` warning (`|r - ρ| > 0.3`), separated `DERIVED / CALCULATED COLUMNS`, `"NONE"` label (`|r| < 0.05`), Scenario Manager note, and `MessageBubble` `max-w-full min-w-0` + `[overflow-wrap:anywhere]`.
+  - `npm --prefix frontend run lint` (0 errors), `npm --prefix frontend test` (27/27), `npm --prefix frontend run build`, and `backend/test_app.py` (including `docent_sales_test.xlsx` assertions) all passed.
+
+## Active Phase: Phase 2 (Cross-Workspace Hardening & UX Resilience)
+
+### Item 16b: SEC-05 - Frontend Dependency Vulnerabilities (COMPLETED)
+- **Status**: Fixed & verified.
+- **Verified**: `npm --prefix frontend audit fix` updated `frontend/package-lock.json` (13 added, 1 removed, 28 changed, 245 audited) -> `found 0 vulnerabilities`. `npm --prefix frontend run lint` (0 errors), `npm --prefix frontend test` (27/27 passed), and `npm --prefix frontend run build` (built in 405ms) all passed.
+
+### Item 17: UX-01 - Render Missing Error Banners Across All Workspaces (COMPLETED)
+- **Status**: Fixed & verified.
+- **Verified**: Restored `[error, setError]` and rendered dismissible `{error && ...}` banners in `ContractAuditorWorkspace.jsx`, `SpacedLearningWorkspace.jsx`, and `SpreadsheetAnalyticsWorkspace.jsx`. `npm --prefix frontend run lint` (0 errors), `npm --prefix frontend test` (28/28), and `npm --prefix frontend run build` all passed.
+
+### Item 18: AUTH-01 & UPLOAD-01 - Global 401/Timeout Handling & Safe Upload Errors (COMPLETED)
+- **Status**: Fixed & verified.
+- **Verified**: Added `AbortController` timeouts + `docent:unauthorized` 401 listener in `api.js`, `stream.js`, and `AuthContext.jsx`; added `parseErrorDetail`, `formatDropRejectionError`, `maxSize` 20 MB, and `onDropRejected` across all 5 workspaces; `npm --prefix frontend run lint` (0 errors), `npm --prefix frontend test` (32/32), and `npm --prefix frontend run build` all passed.
+
+### Item 19: UX-02 - Complete Per-Chat State Reset on Chat Switch (COMPLETED)
+- **Status**: Fixed & verified.
+- **Verified**: Reset `question`, `jobDescription` (`InterviewSimulator`), `isExportOpen`/`selectedRadarAxis` (`ContractAuditor`), `retrievalModalOpen`/`selectedCardTopic`/`examDate` (`SpacedLearning`), and `pinModalOpen`/`pinScenarioName`/`canvasMode` (`SpreadsheetAnalytics`) inside `if (chatId !== prevChatId)`. `npm --prefix frontend run lint` (0 errors), `npm --prefix frontend test` (34/34), and `npm --prefix frontend run build` all passed.
+
+### Item 20: REL-05 - Sentence-Aware Chunking Separators (COMPLETED)
+- **Status**: Fixed & verified.
+- **Verified**: Updated `split_parent_child_by_page` in `backend/app/services/parser_service.py` with `separators=["\n\n", "\n", ". ", "? ", "! ", " ", ""]` and `keep_separator="end"`, and verified via `test_sentence_aware_chunking_unit` in `backend/test_app.py`.
+- **Rejected**: `sort=True` (interleaves columns on a synthetic two-column PDF; real PDFs untested).
+
+### Item 21: UX-03 - Long-Token Wrapping in CitationDrawer & Workspace Cards (COMPLETED)
+- **Status**: Fixed & verified (code-level; live browser rendering unverified).
+- **Verified**: Added `[overflow-wrap:anywhere]` and `min-w-0` on flex children in `CitationDrawer.jsx`, `EntityExtractorClipboard.jsx`, `SpacedLearningWorkspace.jsx`, `ContractAuditorWorkspace.jsx`, `InterviewSimulatorWorkspace.jsx`, and `SpreadsheetAnalyticsWorkspace.jsx`, plus `truncate min-w-0` on header chat titles in `GeneralWorkspace.jsx` and `SpacedLearningWorkspace.jsx` (keeping `overflow-x-auto` on formula blocks). `npm --prefix frontend run lint` (0 errors), `npm --prefix frontend test -- --run` (36/36), and `npm --prefix frontend run build` all passed.
+
+### Item 22: SEC-07 - CORS Tightening & Security Headers (COMPLETED)
+- **Status**: Fixed & verified.
+- **Verified**: Restricted `CORSMiddleware` to `allow_methods=["GET", "POST", "DELETE", "OPTIONS"]` and `allow_headers=["Authorization", "Content-Type", "Accept"]`, and added `add_security_headers` HTTP middleware (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) in `backend/app/main.py`. `backend/test_app.py` (including `/health`, `OPTIONS`, `401`, and `/chat/stream`), `npm --prefix frontend run lint`, `npm test`, and `npm run build` all passed.
+
+### Item 23: REL-01 - Per-Chat Lock Cleanup on Delete (COMPLETED)
+- **Status**: Fixed & verified.
+- **Verified**: Added `release_chat_lock(chat_id)` in `backend/app/database/locks.py` under `_GLOBAL_LOCK`, called it in `chat_delete` (`chat_controller.py`) and `cleanup_expired_chats` (`chat_repository.py`), and verified in `backend/test_app.py`.
 
 
 
