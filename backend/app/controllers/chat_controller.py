@@ -20,7 +20,7 @@ from backend.app.agents.orchestrator import chat_node
 from backend.app.config.workspace_registry import get_workspace_config
 from backend.app.workspaces.registry import get_workspace
 from backend.app.workspaces.types import WorkspaceType
-from backend.app.database.locks import get_chat_lock
+from backend.app.database.locks import get_chat_lock, release_chat_lock
 from backend.app.core.auth import get_current_user
 from backend.app.core.dependencies import get_authorized_chat, get_authorized_chat_metadata
 from backend.app.services.history_service import (
@@ -606,6 +606,7 @@ async def chat_delete(
         logger.error(f"Error purging Pinecone vectors for chat session {req.chat_id}: {e}")
 
     await chat_repo.delete_chat(req.chat_id, user_id=current_user["user_id"])
+    await release_chat_lock(req.chat_id)
     raw_ws = chat.get("workspace_type")
     if raw_ws:
         try:

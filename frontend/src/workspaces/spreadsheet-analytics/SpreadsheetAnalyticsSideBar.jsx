@@ -1,12 +1,20 @@
-import { useState, useEffect } from 'react';
-import API_BASE, { authFetch } from '../../api';
+import { useEffect } from 'react';
+import API_BASE, { authFetch, parseErrorDetail } from '../../api';
 
 const capitalizeTitle = (str = "") => {
   if (!str) return "Dataset";
   return str.charAt(0).toUpperCase() + str.slice(1);
 };
 
-function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMessages, onNavigateHome, onDrop, variables = [], onVariableChange, outcomeMetric = 0.0 }) {
+function SpreadsheetAnalyticsSideBar({
+  chats,
+  chatId,
+  setChats,
+  setChatId,
+  setMessages,
+  onDrop,
+  setError = null
+}) {
   useEffect(() => {
     async function fetchChats() {
       try {
@@ -20,7 +28,7 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
       }
     }
     fetchChats();
-  }, []);
+  }, [setChats]);
 
   const handleChatSelect = async (selectedId) => {
     try {
@@ -47,11 +55,16 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await authFetch(`${API_BASE}/delete`, {
+      const response = await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
       });
+      if (!response.ok) {
+        const msg = await parseErrorDetail(response, "Failed to delete chat.");
+        if (setError) setError(msg);
+        return;
+      }
       setChats(prev => prev.filter(chat => chat.chat_id !== chatIdToDelete));
       if (chatId === chatIdToDelete) {
         setChatId("");
@@ -59,6 +72,7 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
       }
     } catch (error) {
       console.error(error);
+      if (setError) setError(error?.message || "Failed to delete chat.");
     }
   };
 
@@ -73,7 +87,7 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
 
   return (
     <div className="h-screen w-[280px] bg-[#1A1B1F] border-r border-[#2A2A2A] p-6 flex flex-col justify-between shrink-0 z-20 font-mono text-[11px] text-[#E3E3E3] select-none">
-      <div className="flex flex-col gap-6 overflow-hidden">
+      <div className="flex-1 flex flex-col gap-6 overflow-hidden">
         
         <div className="mb-2 flex items-center justify-between border-b border-[#2A2A2A] pb-4 select-none gap-2">
           <div className="min-w-0 flex-1 select-none">
@@ -94,20 +108,9 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
           <h3 className="text-[10px] font-bold text-[#8A8A8A] tracking-wider uppercase">Active Datasets</h3>
           {activeChat ? (
             <div className="bg-[#0D0E10] border border-[#2A2A2A] p-3 rounded-lg flex items-center justify-between group">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <span>📊</span>
-                <span className="truncate text-white text-[10px]" title={capitalizeTitle(activeChat.title)}>{capitalizeTitle(activeChat.title)}</span>
-              </div>
-              <button 
-                onClick={(e) => handleDelete(activeChat.chat_id, e)}
-                className="opacity-0 group-hover:opacity-100 p-1 text-[#8A8A8A] hover:text-red-400 rounded transition cursor-pointer shrink-0"
-                title="Delete dataset"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                </svg>
-              </button>
+              <span className="truncate text-white text-[10px] font-mono" title={capitalizeTitle(activeChat.title)}>
+                {capitalizeTitle(activeChat.title)}
+              </span>
             </div>
           ) : (
             <label className="border border-dashed border-[#2A2A2A] hover:border-[#3ECF8E]/40 rounded-lg p-5 text-center text-[#8A8A8A] cursor-pointer block">
@@ -117,45 +120,43 @@ function SpreadsheetAnalyticsSideBar({ chats, chatId, setChats, setChatId, setMe
           )}
         </div>
 
-        {/* Dynamic Sliders rows (Left Pane UI controls) */}
-        {chatId && variables.length > 0 && (
-          <div className="space-y-4 pt-4 border-t border-[#2A2A2A] overflow-y-auto max-h-[350px] pr-1" style={{ scrollbarWidth: 'thin' }}>
-            <h3 className="text-[10px] font-bold text-[#3ECF8E] tracking-wider uppercase flex items-center gap-1">
-              <span>BUSINESS VARIABLES</span>
+        {/* Dataset History list */}
+        <div className="flex-grow flex flex-col min-h-0 pt-2 border-t border-[#2A2A2A]">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-[10px] font-bold text-[#8A8A8A] tracking-wider uppercase">
+              DATASET HISTORY
             </h3>
-
-            {variables.map((v, idx) => (
-              <div key={idx} className="space-y-1.5 text-left font-sans">
-                <div className="flex justify-between font-mono text-[10px]">
-                  <span className="text-[#8A8A8A] truncate max-w-[150px]">{v.name}</span>
-                  <span className="text-white font-bold">{(v.value !== undefined ? v.value : v.mean).toFixed(2)}</span>
+          </div>
+          <div className="flex-1 overflow-y-auto space-y-1.5 pr-1" style={{ scrollbarWidth: 'thin' }}>
+            {chats?.map((c) => (
+              <div 
+                key={c.chat_id}
+                onClick={() => handleChatSelect(c.chat_id)}
+                className={`p-2 rounded-lg border flex items-center justify-between cursor-pointer transition select-none group text-left ${
+                  chatId === c.chat_id 
+                    ? 'bg-[#3ECF8E]/10 border-[#3ECF8E]/40 text-white font-bold' 
+                    : 'bg-[#0D0E10] border-[#222] text-[#8A8A8A] hover:bg-[#16171A] hover:text-white'
+                }`}
+              >
+                <div className="flex items-center min-w-0 flex-1">
+                  <span className="truncate text-[10px] font-mono" title={capitalizeTitle(c.title)}>
+                    {capitalizeTitle(c.title)}
+                  </span>
                 </div>
-                <input 
-                  type="range" 
-                  min={v.min} 
-                  max={v.max} 
-                  step={(v.max - v.min) / 100 || 0.01} 
-                  value={v.value !== undefined ? v.value : v.mean} 
-                  onChange={(e) => onVariableChange(v.name, parseFloat(e.target.value))}
-                  className="w-full accent-[#3ECF8E] cursor-pointer"
-                />
+                <button 
+                  onClick={(e) => handleDelete(c.chat_id, e)}
+                  className="opacity-0 group-hover:opacity-100 p-1 text-[#8A8A8A] hover:text-red-400 rounded transition cursor-pointer shrink-0"
+                  title="Delete dataset"
+                >
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                  </svg>
+                </button>
               </div>
             ))}
-
-            {/* Sim outcomes */}
-            <div className="border-t border-[#2A2A2A] pt-4 space-y-2 text-[10px]">
-              <div className="flex justify-between font-sans items-center">
-                <span className="text-[#8A8A8A] font-bold uppercase flex items-center gap-1">
-                  <span>OUTCOME INDEX</span>
-                </span>
-                <span className="text-[#3ECF8E] font-bold text-[12px] font-mono">
-                  {outcomeMetric.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                </span>
-              </div>
-            </div>
-
           </div>
-        )}
+        </div>
 
       </div>
     </div>

@@ -1,13 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import UploadZone from '../../components/UploadZone';
 import MessageList from '../../components/MessageList';
 import SpacedLearningSideBar from './SpacedLearningSideBar';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE, { authFetch } from '../../api';
+import API_BASE, { authFetch, parseErrorDetail, formatDropRejectionError } from '../../api';
 import { streamChat } from '../../stream';
 
-function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
+function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome }) {
   const [question, setQuestion] = useState("");
   const [uploading, setUploading] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
@@ -18,7 +18,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
   // Spaced repetition review queue and outlines
   const [notesContent, setNotesContent] = useState("");
   const [flashcards, setFlashcards] = useState([]);
-  const [heatmap, setHeatmap] = useState([]);
+  const [, setHeatmap] = useState([]);
   const [examDate, setExamDate] = useState("");
   const [masteryPercentage, setMasteryPercentage] = useState(0);
 
@@ -40,75 +40,65 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
 
   const forgottenCount = flashcards.filter(c => c.forgotten_risk).length;
 
-  useEffect(() => {
+  const [prevChatId, setPrevChatId] = useState(chatId);
+  const [prevAnalysisJson, setPrevAnalysisJson] = useState(undefined);
+
+  if (chatId !== prevChatId) {
+    setPrevChatId(chatId);
+    setQuestion("");
     setError(null);
     setSelectedCitation(null);
     setContextChip(null);
     setSessionStartMastery(null);
     setStartAboveThresholdCount(null);
     setActivePanel(null);
+    setRetrievalModalOpen(false);
+    setSelectedCardTopic(null);
+    setExamDate("");
+  }
 
+  const analysisJson = currentChat?.analysis_results_json || null;
+  if (analysisJson !== prevAnalysisJson) {
+    setPrevAnalysisJson(analysisJson);
     if (!chatId) {
       setFlashcards([]);
       setHeatmap([]);
       setNotesContent("");
       setMasteryPercentage(0);
-      return;
-    }
-
-    let isMounted = true;
-    let timer = null;
-
-    const fetchTreeAndInitialize = async (retryCount = 0) => {
+    } else if (analysisJson) {
       try {
-        const activeChat = chats.find(c => c.chat_id === chatId);
-        if (activeChat && activeChat.analysis_results_json) {
-          try {
-            const parsed = JSON.parse(activeChat.analysis_results_json);
-            if (isMounted) {
-              if (parsed.flashcards) setFlashcards(parsed.flashcards);
-              if (parsed.heatmap) setHeatmap(parsed.heatmap);
-              if (parsed.exam_date) setExamDate(parsed.exam_date);
-              if (parsed.notes) setNotesContent(parsed.notes);
-              if (parsed.mastery_percentage !== undefined) setMasteryPercentage(parsed.mastery_percentage);
-            }
-          } catch (e) {
-            console.error("Failed to parse spaced learning results:", e);
-          }
-        }
-      } catch (err) {
-        console.error("Failed to dynamically initialize study workspace:", err);
-      }
-    };
+        const parsed = JSON.parse(analysisJson);
+        const loadedCards = parsed.flashcards || [];
+        const loadedMastery = parsed.mastery_percentage !== undefined ? parsed.mastery_percentage : masteryPercentage;
+        if (parsed.flashcards) setFlashcards(parsed.flashcards);
+        if (parsed.heatmap) setHeatmap(parsed.heatmap);
+        if (parsed.exam_date) setExamDate(parsed.exam_date);
+        if (parsed.notes) setNotesContent(parsed.notes);
+        if (parsed.mastery_percentage !== undefined) setMasteryPercentage(parsed.mastery_percentage);
 
-    fetchTreeAndInitialize();
-    return () => {
-      isMounted = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [chatId, currentChat?.status]);
+        if (loadedCards.length > 0 && !hasAutoOpened[chatId]) {
+          const hasDueCards = loadedCards.some(c => c.forgotten_risk || c.grade === "New" || c.grade === "Again" || (c.retrievability ?? 1.0) < 0.70);
+          if (hasDueCards) {
+            setActivePanel("recall");
+            setSessionStartMastery(loadedMastery);
+            setStartAboveThresholdCount(loadedCards.filter(c => (c.retrievability ?? 1.0) >= 0.70).length);
+          }
+          setHasAutoOpened(prev => ({ ...prev, [chatId]: true }));
+        }
+      } catch (e) {
+        console.error("Failed to parse spaced learning results:", e);
+      }
+    }
+  }
 
   // Capture starting mastery level the moment the Recall Stack panel opens
-  useEffect(() => {
-    if (activePanel === "recall" && sessionStartMastery === null && flashcards.length > 0) {
-      setSessionStartMastery(masteryPercentage);
-      const aboveCount = flashcards.filter(c => (c.retrievability ?? 1.0) >= 0.70).length;
-      setStartAboveThresholdCount(aboveCount);
-    }
-  }, [activePanel, masteryPercentage, flashcards]);
-
-  // Auto-open Recall Stack on load if there are pending reviews
-  useEffect(() => {
-    if (chatId && flashcards && flashcards.length > 0 && !hasAutoOpened[chatId]) {
-      const hasDueCards = flashcards.some(c => c.forgotten_risk || c.grade === "New" || c.grade === "Again" || (c.retrievability ?? 1.0) < 0.70);
-      if (hasDueCards) {
-        setActivePanel("recall");
-      }
-      setHasAutoOpened(prev => ({ ...prev, [chatId]: true }));
-    }
-  }, [chatId, flashcards]);
+  if (activePanel === "recall" && sessionStartMastery === null && flashcards.length > 0) {
+    setSessionStartMastery(masteryPercentage);
+    setStartAboveThresholdCount(flashcards.filter(c => (c.retrievability ?? 1.0) >= 0.70).length);
+  }
 
   const onDrop = async (acceptedFiles) => {
+    if (!acceptedFiles || acceptedFiles.length === 0) return;
     setUploading(true);
     setError(null);
 
@@ -120,11 +110,14 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
 
       const response = await authFetch(`${API_BASE}/upload?workspace_type=spaced-learning`, {
         method: "POST",
-        body: formData
+        body: formData,
+        timeoutMs: 120000
       });
 
+      if (!response.ok) {
+        throw new Error(await parseErrorDetail(response, "Parse failed."));
+      }
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Parse failed.");
 
       setChatId(data.chat_id);
       setMessages([]);
@@ -138,6 +131,8 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
 
   const { getRootProps, getInputProps } = useDropzone({
     onDrop,
+    onDropRejected: (rejections) => setError(formatDropRejectionError(rejections)),
+    maxSize: 20 * 1024 * 1024,
     accept: {
       "application/pdf": [".pdf"],
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
@@ -295,7 +290,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
         body: JSON.stringify({
           chat_id: chatId,
           question: `/review ${JSON.stringify({ id, grade: newGrade })}`,
-          workspace_type: "study",
+          workspace_type: "spaced-learning",
           exam_date: examDate || null,
           silent: true
         })
@@ -327,7 +322,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
         body: JSON.stringify({
           chat_id: chatId,
           question: `/set_exam_date ${date}`,
-          workspace_type: "study",
+          workspace_type: "spaced-learning",
           exam_date: date
         })
       });
@@ -360,7 +355,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
         body: JSON.stringify({
           chat_id: chatId,
           question: "/retrieval_quiz",
-          workspace_type: "study",
+          workspace_type: "spaced-learning",
           silent: true
         })
       });
@@ -400,6 +395,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
         setMessages={setMessages}
         onNavigateHome={onNavigateHome}
         onDrop={onDrop}
+        setError={setError}
       />
 
       {/* Slide-over panel Layout */}
@@ -616,11 +612,11 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
                                 </span>
                                 <span className="font-mono text-[9px] text-[#4C8DFF] font-bold">p.{f.page}</span>
                               </div>
-                              <h5 className="font-bold text-xs text-zinc-900 font-serif leading-snug">{f.topic}</h5>
+                              <h5 className="font-bold text-xs text-zinc-900 font-serif leading-snug [overflow-wrap:anywhere]">{f.topic}</h5>
                               
                               {/* Display Concept Question Prompt */}
                               {f.question && (
-                                <p className="text-[11px] text-zinc-700 font-sans leading-relaxed bg-white border border-[#EBEAE5] p-2 rounded-lg">
+                                <p className="text-[11px] text-zinc-700 font-sans leading-relaxed bg-white border border-[#EBEAE5] p-2 rounded-lg [overflow-wrap:anywhere]">
                                   {f.question}
                                 </p>
                               )}
@@ -680,26 +676,36 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
 
             {/* Always Centered and Spacious Chat Feed */}
             <div className="flex-grow flex flex-col h-full overflow-hidden">
-              <div className="h-16 border-b border-[#EBEAE5] px-6 flex items-center justify-between bg-white shrink-0 select-none font-sans">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm">✍️</span>
-                  <span className="font-bold text-zinc-700 text-xs tracking-wider">
+              <div className="h-16 border-b border-[#EBEAE5] px-6 flex items-center justify-between gap-4 bg-white shrink-0 select-none font-sans">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-sm shrink-0">✍️</span>
+                  <span className="font-bold text-zinc-700 text-xs tracking-wider shrink-0">
                     Spaced Learning Workspace
                   </span>
-                  <span className="text-zinc-300 select-none">|</span>
-                  <span className="font-extrabold text-[#4C8DFF] text-xs">
+                  <span className="text-zinc-300 select-none shrink-0">|</span>
+                  <span className="font-extrabold text-[#4C8DFF] text-xs truncate min-w-0">
                     {currentChat ? `${currentChat.title.charAt(0).toUpperCase() + currentChat.title.slice(1)}` : ""}
                   </span>
                 </div>
                 <button 
                   onClick={onNavigateHome} 
-                  className="text-xs font-body font-medium text-zinc-500 hover:text-zinc-900 transition-colors cursor-pointer select-none"
+                  className="text-xs font-body font-medium text-zinc-500 hover:text-zinc-900 transition-colors cursor-pointer select-none shrink-0"
                 >
                   Go Home
                 </button>
               </div>
 
               <div className="flex-1 flex flex-col h-full overflow-hidden p-6 max-w-none w-full px-8">
+                {error && (
+                  <div className="mb-4 p-4 bg-red-50 border border-red-200 text-red-700 rounded-[20px] flex items-center justify-between shadow-sm shrink-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-lg select-none">⚠️</span>
+                      <p className="text-xs font-medium [overflow-wrap:anywhere]">{error}</p>
+                    </div>
+                    <button onClick={() => setError(null)} className="text-red-600 hover:text-red-800 text-xs font-semibold cursor-pointer shrink-0 ml-3">Dismiss</button>
+                  </div>
+                )}
+
                 <div className="flex-1 overflow-y-auto mb-4" style={{ scrollbarWidth: 'thin' }}>
                   <MessageList
                     messages={messages}
@@ -825,7 +831,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
                                 let lines = expectedAns.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
                                 if (lines.length === 1) {
                                   // Safely split numbered lists preceded by punctuation and followed by capital letters
-                                  const listMatches = lines[0].split(/(?<=[.:;])\s+(?=[1-9][0-9]?[\.\)]\s+[A-Z])/g);
+                                  const listMatches = lines[0].split(/(?<=[.:;])\s+(?=[1-9][0-9]?[.)]\s+[A-Z])/g);
                                   if (listMatches.length > 1) {
                                     lines = listMatches.map(l => l.trim()).filter(Boolean);
                                   }
@@ -834,7 +840,7 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
                                   return (
                                     <div className="space-y-1.5 mt-1">
                                       {lines.map((line, lIdx) => {
-                                        const numMatch = line.match(/^([1-9][0-9]?[\.\)]|\-|\•)\s+(.*)$/);
+                                        const numMatch = line.match(/^([1-9][0-9]?[.)]|-|•)\s+(.*)$/);
                                         if (numMatch) {
                                           const prefix = numMatch[1];
                                           const rest = numMatch[2];
@@ -914,6 +920,15 @@ function SpacedLearningWorkspace({ chatId, setChatId, messages, setMessages, cha
               </button>
             </div>
             <div className="flex-1 flex flex-col items-center justify-center p-6">
+              {error && (
+                <div className="mb-6 w-full max-w-lg p-4 bg-red-50 border border-red-200 text-red-700 rounded-[20px] flex items-center justify-between shadow-sm shrink-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="text-lg select-none">⚠️</span>
+                    <p className="text-xs font-medium [overflow-wrap:anywhere]">{error}</p>
+                  </div>
+                  <button onClick={() => setError(null)} className="text-red-600 hover:text-red-800 text-xs font-semibold cursor-pointer shrink-0 ml-3">Dismiss</button>
+                </div>
+              )}
               <UploadZone uploading={uploading} getInputProps={getInputProps} getRootProps={getRootProps} />
             </div>
           </div>

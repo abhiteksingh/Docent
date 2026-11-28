@@ -1,13 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import UploadZone from '../../components/UploadZone';
 import MessageList from '../../components/MessageList';
 import ContractAuditorSideBar from './ContractAuditorSideBar';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE, { authFetch } from '../../api';
+import API_BASE, { authFetch, parseErrorDetail, formatDropRejectionError } from '../../api';
 import { streamChat } from '../../stream';
 
-function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
+function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome }) {
   const [question, setQuestion] = useState("");
   const [uploading, setUploading] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
@@ -48,34 +48,34 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
 
   const [activePanel, setActivePanel] = useState(null); // null | "compliance" | "timeline" | "conflicts" | "redlines"
 
-  useEffect(() => {
+  const [prevChatId, setPrevChatId] = useState(chatId);
+  const [prevAnalysisJson, setPrevAnalysisJson] = useState(undefined);
+
+  if (chatId !== prevChatId) {
+    setPrevChatId(chatId);
+    setQuestion("");
     setError(null);
     setSelectedCitation(null);
     setContextChip(null);
     setActivePanel(null);
-    
-    // Sync analysis results if cached, otherwise reset to clean empty state
-    if (chatId && chats.length > 0) {
-      const activeChat = chats.find(c => c.chat_id === chatId);
-      if (activeChat && activeChat.analysis_results_json) {
-        try {
-          const parsed = JSON.parse(activeChat.analysis_results_json);
-          setComplianceScore(parsed.compliance_score !== undefined ? parsed.compliance_score : null);
-          setVulnerabilities(parsed.vulnerabilities || []);
-          setObligations(parsed.obligations || []);
-          setConflicts(parsed.conflicts || []);
-          setRadarScores(parsed.radar_scores || null);
-          setMissingClauses(parsed.missing_clauses || []);
-        } catch (e) {
-          console.error("Failed to parse analysis results:", e);
-          setComplianceScore(null);
-          setVulnerabilities([]);
-          setObligations([]);
-          setConflicts([]);
-          setRadarScores(null);
-          setMissingClauses([]);
-        }
-      } else {
+    setIsExportOpen(false);
+    setSelectedRadarAxis("Financial Exposure");
+  }
+
+  const analysisJson = currentChat?.analysis_results_json || null;
+  if (analysisJson !== prevAnalysisJson) {
+    setPrevAnalysisJson(analysisJson);
+    if (chatId && analysisJson) {
+      try {
+        const parsed = JSON.parse(analysisJson);
+        setComplianceScore(parsed.compliance_score !== undefined ? parsed.compliance_score : null);
+        setVulnerabilities(parsed.vulnerabilities || []);
+        setObligations(parsed.obligations || []);
+        setConflicts(parsed.conflicts || []);
+        setRadarScores(parsed.radar_scores || null);
+        setMissingClauses(parsed.missing_clauses || []);
+      } catch (e) {
+        console.error("Failed to parse analysis results:", e);
         setComplianceScore(null);
         setVulnerabilities([]);
         setObligations([]);
@@ -84,7 +84,6 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
         setMissingClauses([]);
       }
     } else {
-      setActivePanel(null);
       setComplianceScore(null);
       setVulnerabilities([]);
       setObligations([]);
@@ -92,9 +91,10 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
       setRadarScores(null);
       setMissingClauses([]);
     }
-  }, [chatId, chats]);
+  }
 
   const onDrop = async (acceptedFiles) => {
+    if (!acceptedFiles || acceptedFiles.length === 0) return;
     setUploading(true);
     setError(null);
 
@@ -106,11 +106,14 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
 
       const response = await authFetch(`${API_BASE}/upload?workspace_type=contract-auditor`, {
         method: "POST",
-        body: formData
+        body: formData,
+        timeoutMs: 120000
       });
 
+      if (!response.ok) {
+        throw new Error(await parseErrorDetail(response, "Parse failed."));
+      }
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Parse failed.");
 
       setChatId(data.chat_id);
       setMessages([]);
@@ -124,6 +127,8 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
 
   const { getRootProps, getInputProps } = useDropzone({
     onDrop,
+    onDropRejected: (rejections) => setError(formatDropRejectionError(rejections)),
+    maxSize: 20 * 1024 * 1024,
     accept: { 
       "application/pdf": [".pdf"],
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
@@ -265,6 +270,7 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
         setMessages={setMessages}
         onNavigateHome={onNavigateHome}
         onDrop={onDrop}
+        setError={setError}
         onSelectClause={(page, label) => {
           if (label === "Full Contract Comprehensive Audit") {
             handleRunDeepAudit();
@@ -489,14 +495,14 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
                     <div className="space-y-3">
                       {conflicts.map((c, idx) => (
                         <div key={idx} className="p-3 bg-yellow-950/10 border border-yellow-500/20 rounded-xl text-left font-mono text-[9px] leading-relaxed text-zinc-400">
-                          <div className="flex justify-between text-yellow-400 font-bold mb-1">
-                            <span>{c.title}</span>
+                          <div className="flex justify-between gap-2 text-yellow-400 font-bold mb-1">
+                            <span className="min-w-0 [overflow-wrap:anywhere]">{c.title}</span>
                             {c.confidence && (
-                              <span className="text-[8px] px-1 bg-yellow-950 border border-yellow-500/30 rounded">NLI: {c.confidence}</span>
+                              <span className="text-[8px] px-1 bg-yellow-950 border border-yellow-500/30 rounded shrink-0">NLI: {c.confidence}</span>
                             )}
                           </div>
-                          <p className="text-zinc-300 font-bold mb-1">Affected: {c.clauses.join(", ")}</p>
-                          <p className="italic font-sans text-zinc-400">"{c.description}"</p>
+                          <p className="text-zinc-300 font-bold mb-1 [overflow-wrap:anywhere]">Affected: {c.clauses.join(", ")}</p>
+                          <p className="italic font-sans text-zinc-400 [overflow-wrap:anywhere]">"{c.description}"</p>
                         </div>
                       ))}
                     </div>
@@ -528,10 +534,10 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
                     <div className="space-y-3">
                       {vulnerabilities.map(v => (
                         <div key={v.id} className="p-3 bg-[#050505] border border-[#222] rounded-xl text-left font-mono text-[9px] leading-relaxed text-zinc-400 flex flex-col gap-2.5">
-                          <div className="flex justify-between items-center text-[#888] font-bold">
-                            <span className="text-white">CLAUSE {v.id} // PAGE {v.page} - {v.label}</span>
+                          <div className="flex justify-between items-center gap-2 text-[#888] font-bold">
+                            <span className="text-white min-w-0 [overflow-wrap:anywhere]">CLAUSE {v.id} // PAGE {v.page} - {v.label}</span>
                             {v.confidence && (
-                              <span className={`text-[7px] px-1.5 py-0.5 rounded border ${
+                              <span className={`text-[7px] px-1.5 py-0.5 rounded border shrink-0 ${
                                 v.confidence === "VERIFIED" ? "bg-emerald-950/40 text-emerald-400 border-emerald-500/20" : "bg-blue-950/40 text-blue-400 border-blue-500/20"
                               }`}>{v.confidence}</span>
                             )}
@@ -539,18 +545,18 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
                           
                           <div className="p-2.5 bg-red-950/20 border border-red-900/30 rounded-lg">
                             <p className="text-[8px] text-red-400 uppercase font-bold tracking-wider mb-1">Original Risky Language (Flagged for Deletion):</p>
-                            <p className="text-zinc-300 italic line-through decoration-red-500/60 font-sans leading-relaxed">"{v.text}"</p>
+                            <p className="text-zinc-300 italic line-through decoration-red-500/60 font-sans leading-relaxed [overflow-wrap:anywhere]">"{v.text}"</p>
                           </div>
 
                           {v.suggested_redline && (
                             <div className="p-2.5 bg-emerald-950/20 border border-emerald-900/30 rounded-lg">
                               <p className="text-[8px] text-emerald-400 uppercase font-bold tracking-wider mb-1">Proposed Redline (Recommended Replacement):</p>
-                              <p className="text-emerald-300 font-sans font-medium leading-relaxed">✓ {v.suggested_redline}</p>
+                              <p className="text-emerald-300 font-sans font-medium leading-relaxed [overflow-wrap:anywhere]">✓ {v.suggested_redline}</p>
                             </div>
                           )}
 
                           {v.market_benchmark && (
-                            <div className="text-[8px] text-zinc-500 font-mono px-1">
+                            <div className="text-[8px] text-zinc-500 font-mono px-1 [overflow-wrap:anywhere]">
                               <span className="text-zinc-400 font-bold">Market Benchmark: </span>{v.market_benchmark}
                             </div>
                           )}
@@ -586,6 +592,16 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
           </div>
 
           <div className="flex-1 flex flex-col h-full overflow-hidden p-6 max-w-none w-full px-8 justify-center">
+            {error && (
+              <div className="mb-4 p-4 bg-red-950/20 border border-red-500/20 text-red-200 rounded-[20px] flex items-center justify-between backdrop-blur-xl animate-fade-in shadow-lg shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="text-lg select-none">⚠️</span>
+                  <p className="text-xs font-medium [overflow-wrap:anywhere]">{error}</p>
+                </div>
+                <button onClick={() => setError(null)} className="text-red-400 hover:text-red-200 text-xs font-semibold cursor-pointer shrink-0 ml-3">Dismiss</button>
+              </div>
+            )}
+
             {!chatId && (
               <div className="flex-1 flex flex-col items-center justify-center">
                 <UploadZone uploading={uploading} getInputProps={getInputProps} getRootProps={getRootProps} />
@@ -953,16 +969,16 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
                             </div>
                             <div className="p-2 bg-red-950/20 border border-red-900/30 rounded text-[11px]">
                               <p className="text-[9px] text-red-400 uppercase font-bold tracking-wider font-mono mb-0.5">Original Language (Flagged for Deletion):</p>
-                              <p className="italic text-zinc-300 line-through decoration-red-500/60">"{v.text}"</p>
+                              <p className="italic text-zinc-300 line-through decoration-red-500/60 [overflow-wrap:anywhere]">"{v.text}"</p>
                             </div>
                             {v.suggested_redline && (
                               <div className="p-2 bg-emerald-950/20 border border-emerald-900/30 rounded text-[11px]">
                                 <p className="text-[9px] text-emerald-400 uppercase font-bold tracking-wider font-mono mb-0.5">Proposed Redline (Recommended Replacement):</p>
-                                <p className="text-emerald-300 font-medium">✓ {v.suggested_redline}</p>
+                                <p className="text-emerald-300 font-medium [overflow-wrap:anywhere]">✓ {v.suggested_redline}</p>
                               </div>
                             )}
                             {v.market_benchmark && (
-                              <p className="text-[10px] text-zinc-500 font-mono">
+                              <p className="text-[10px] text-zinc-500 font-mono [overflow-wrap:anywhere]">
                                 <strong className="text-zinc-400">Market Standard: </strong>{v.market_benchmark}
                               </p>
                             )}
@@ -984,7 +1000,7 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
                         {obligations.map((o, idx) => (
                           <div key={idx} className="flex items-start gap-2 p-2 bg-[#121212] border border-[#222] rounded-lg">
                             <span className="text-zinc-500 font-bold min-w-[110px]">{o.date}</span>
-                            <span className="text-zinc-200 flex-1">{o.event}</span>
+                            <span className="text-zinc-200 flex-1 min-w-0 [overflow-wrap:anywhere]">{o.event}</span>
                             <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">{o.status}</span>
                           </div>
                         ))}
@@ -1012,18 +1028,18 @@ function ContractAuditorWorkspace({ chatId, setChatId, messages, setMessages, ch
                         <div className="space-y-2 text-xs">
                           <div>
                             <span className="text-[10px] uppercase font-mono font-bold text-red-400 block mb-1">Marked for Deletion:</span>
-                            <div className="p-2.5 bg-red-950/20 border border-red-900/30 rounded-lg text-zinc-300 line-through decoration-red-500 font-serif">
+                            <div className="p-2.5 bg-red-950/20 border border-red-900/30 rounded-lg text-zinc-300 line-through decoration-red-500 font-serif [overflow-wrap:anywhere]">
                               "{v.text}"
                             </div>
                           </div>
                           <div>
                             <span className="text-[10px] uppercase font-mono font-bold text-emerald-400 block mb-1">Proposed Insertion (Counter-Proposal):</span>
-                            <div className="p-2.5 bg-emerald-950/20 border border-emerald-900/30 rounded-lg text-emerald-300 font-medium font-serif">
+                            <div className="p-2.5 bg-emerald-950/20 border border-emerald-900/30 rounded-lg text-emerald-300 font-medium font-serif [overflow-wrap:anywhere]">
                               "{v.suggested_redline}"
                             </div>
                           </div>
                           {v.market_benchmark && (
-                            <div className="text-[10px] font-mono text-zinc-500 pt-1">
+                            <div className="text-[10px] font-mono text-zinc-500 pt-1 [overflow-wrap:anywhere]">
                               <strong>Commercial Rationale: </strong>{v.market_benchmark}
                             </div>
                           )}

@@ -16,6 +16,12 @@ class TornadoItem(BaseModel):
     min_outcome: float = Field(default=0.0, description="Outcome when parameter is at min")
     max_outcome: float = Field(default=0.0, description="Outcome when parameter is at max")
 
+class CorrelationItem(BaseModel):
+    column: str = Field(description="Correlated column name")
+    r: float = Field(description="Pearson correlation coefficient r (-1.0 to 1.0)")
+    spearman_r: Optional[float] = Field(default=None, description="Spearman rank correlation coefficient (-1.0 to 1.0)")
+    direction: str = Field(description="'positive', 'inverse', or 'none'")
+
 class OutlierItem(BaseModel):
     row: int = Field(default=1, description="EXACT KEY 'row': Table row number")
     page: int = Field(default=1, description="EXACT KEY 'page': Source page number as an integer")
@@ -41,8 +47,17 @@ class OutlierItem(BaseModel):
 class SpreadsheetAnalyticsSchema(BaseModel):
     variables: List[VariableItem] = Field(default_factory=list, description="Extracted mathematical simulation variables")
     outliers: List[OutlierItem] = Field(default_factory=list, description="Detected statistical outliers")
+    total_outliers: int = Field(default=0, description="Total outlier count across all numeric columns")
     forecast: Dict[str, Any] = Field(default_factory=dict, description="Historical and future trend points")
-    tornado_chart: List[TornadoItem] = Field(default_factory=list, description="Tornado sensitivity parameters")
+    correlations: Dict[str, List[CorrelationItem]] = Field(default_factory=dict, description="Precomputed pairwise Pearson correlation rankings")
+    target_metric: str = Field(default="", description="Primary continuous metric")
+    baseline_total: float = Field(default=0.0, description="Sum of target metric")
+    row_meta: Dict[str, Any] = Field(default_factory=dict, description="Row ingestion metadata and caps")
+    tornado_chart: List[TornadoItem] = Field(default_factory=list, description="Legacy parameter sensitivity")
     outcome_metric: float = Field(default=0.0, description="Evaluated bottom-line outcome metric")
     monte_carlo_distribution: List[float] = Field(default_factory=list, description="Distribution of simulated outcomes across runs")
     assumption_log: List[Dict[str, Any]] = Field(default_factory=list, description="Log of parameter tweaks and scenario changes")
+    trend: List[Dict[str, Any]] = Field(default_factory=list, description="Computed trend series points")
+    trend_type: str = Field(default="row_order", description="'date', 'category', or 'row_order'")
+    trend_label: str = Field(default="Row Order (Sequential)", description="Human-readable trend series grouping description")
+    column_profiles: List[Dict[str, Any]] = Field(default_factory=list, description="Detected column types and date formats")

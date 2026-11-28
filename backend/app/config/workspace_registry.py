@@ -91,7 +91,7 @@ WORKSPACE_CONFIGS: Dict[str, WorkspaceConfig] = {
         retrieval=RetrievalConfig(
             top_k=2,
             retrieval_mode="HYBRID",
-            retrieval_granularity="CHUNK",
+            retrieval_granularity="PARENT",
             rrf_k=60
         )
     )

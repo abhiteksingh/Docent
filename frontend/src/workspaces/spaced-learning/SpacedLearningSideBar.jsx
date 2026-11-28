@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import API_BASE, { authFetch } from '../../api';
+import { useEffect } from 'react';
+import API_BASE, { authFetch, parseErrorDetail } from '../../api';
 
 const capitalizeFirst = (str) => {
   if (!str) return "";
@@ -19,7 +19,9 @@ const getDocumentTypeBadge = (title = "", chunksJson = null) => {
       if (Array.isArray(chunks) && chunks.length > 0 && chunks[0].filename) {
         filename = chunks[0].filename;
       }
-    } catch (e) {}
+    } catch {
+      // ignore malformed chunks JSON
+    }
   }
   const ext = filename.split('.').pop()?.toLowerCase();
   switch (ext) {
@@ -43,7 +45,7 @@ const getDocumentTypeBadge = (title = "", chunksJson = null) => {
   }
 };
 
-function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages, onNavigateHome, onDrop }) {
+function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages, onDrop, setError = null }) {
   useEffect(() => {
     async function fetchChats() {
       try {
@@ -84,11 +86,16 @@ function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages
   const handleDelete = async (chatIdToDelete, e) => {
     e.stopPropagation();
     try {
-      await authFetch(`${API_BASE}/delete`, {
+      const response = await authFetch(`${API_BASE}/delete`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatIdToDelete })
       });
+      if (!response.ok) {
+        const msg = await parseErrorDetail(response, "Failed to delete chat.");
+        if (setError) setError(msg);
+        return;
+      }
       setChats(prev => prev.filter(chat => chat.chat_id !== chatIdToDelete));
       if (chatId === chatIdToDelete) {
         setChatId("");
@@ -96,6 +103,7 @@ function SpacedLearningSideBar({ chats, chatId, setChats, setChatId, setMessages
       }
     } catch (error) {
       console.error(error);
+      if (setError) setError(error?.message || "Failed to delete chat.");
     }
   };
 

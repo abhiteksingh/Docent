@@ -1,7 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 function EntityExtractorClipboard({
-  chatId,
   activeChat,
   clipboardItems,
   setClipboardItems,
@@ -11,12 +10,11 @@ function EntityExtractorClipboard({
   onClose
 }) {
   const [activeTab, setActiveTab] = useState(defaultTab);
-
-  useEffect(() => {
-    if (defaultTab) {
-      setActiveTab(defaultTab);
-    }
-  }, [defaultTab]);
+  const [prevDefaultTab, setPrevDefaultTab] = useState(defaultTab);
+  if (defaultTab && defaultTab !== prevDefaultTab) {
+    setPrevDefaultTab(defaultTab);
+    setActiveTab(defaultTab);
+  }
 
   const isProcessing = activeChat?.status === "processing";
 
@@ -127,7 +125,7 @@ function EntityExtractorClipboard({
 
                   {/* AI Answer Content */}
                   <div className="text-zinc-200 text-[11px] leading-relaxed max-h-36 overflow-y-auto pr-2 select-text custom-scrollbar">
-                    <p className="whitespace-pre-wrap">{item.answer || item.text}</p>
+                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.answer || item.text}</p>
                   </div>
 
                   {/* Source Citations Row */}
@@ -177,7 +175,7 @@ function EntityExtractorClipboard({
                     <div className="text-[#3ECF8E] text-[9px] font-bold uppercase tracking-widest">Definitions & Terms</div>
                     <div className="space-y-1.5">
                       {entities.definitions.map((def, i) => (
-                        <div key={i} className="bg-[#0D0D0D] border border-[#2A2A2A] p-2.5 rounded-xl text-zinc-300 leading-relaxed font-sans text-[11px]">
+                        <div key={i} className="bg-[#0D0D0D] border border-[#2A2A2A] p-2.5 rounded-xl text-zinc-300 leading-relaxed font-sans text-[11px] [overflow-wrap:anywhere]">
                           {def}
                         </div>
                       ))}
@@ -191,8 +189,8 @@ function EntityExtractorClipboard({
                     <div className="space-y-1.5">
                       {entities.dates.map((date, i) => (
                         <div key={i} className="bg-[#0D0D0D] border border-[#2A2A2A] p-2.5 rounded-xl text-zinc-300 leading-normal flex items-center gap-2">
-                          <span>📅</span>
-                          <span className="font-semibold text-white">{date}</span>
+                          <span className="shrink-0">📅</span>
+                          <span className="font-semibold text-white min-w-0 [overflow-wrap:anywhere]">{date}</span>
                         </div>
                       ))}
                     </div>
@@ -205,8 +203,8 @@ function EntityExtractorClipboard({
                     <div className="space-y-1.5">
                       {entities.names.map((name, i) => (
                         <div key={i} className="bg-[#0D0D0D] border border-[#2A2A2A] p-2.5 rounded-xl text-zinc-300 leading-normal flex items-center gap-2">
-                          <span>🏢</span>
-                          <span className="font-semibold text-white">{name}</span>
+                          <span className="shrink-0">🏢</span>
+                          <span className="font-semibold text-white min-w-0 [overflow-wrap:anywhere]">{name}</span>
                         </div>
                       ))}
                     </div>

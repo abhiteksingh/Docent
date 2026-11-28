@@ -1,3 +1,5 @@
+import { normalizeModelText } from "../utils/normalizeModelText";
+
 function formatCleanMessage(text, onSelectCitation, isLight) {
   if (!text) return null;
 
@@ -66,8 +68,6 @@ function formatCleanMessage(text, onSelectCitation, isLight) {
 function MessageBubble({
   role,
   content,
-  sources = [],
-  token_count,
   citations = [],
   status = "complete",
   onSelectCitation,
@@ -79,6 +79,7 @@ function MessageBubble({
 }) {
   const hasContent = Boolean(content && content.trim());
   const hasCitations = role === "assistant" && hasContent && citations && citations.length > 0;
+  const isError = role === "assistant" && status === "error";
   const isInterrupted = role === "assistant" && (status === "interrupted" || status === "disconnected");
 
   return (
@@ -90,15 +91,19 @@ function MessageBubble({
         </div>
       )}
       <div
-        className={`max-w-[90%] px-4 py-3 rounded-2xl text-xs leading-relaxed ${
+        className={`max-w-full min-w-0 px-4 py-3 rounded-2xl text-xs leading-relaxed ${
           role === "user"
             ? "bg-[#4C8DFF] text-white shadow-xs font-sans font-medium"
+            : isError
+            ? (isLight 
+                ? "bg-red-50 border border-red-200 text-red-700 font-sans shadow-2xs" 
+                : "bg-red-950/20 border border-red-500/30 text-red-300 font-sans")
             : (isLight 
                 ? "bg-[#FAF9F5]/60 border border-[#EBE8E2] text-zinc-800 font-sans shadow-2xs"
                 : "bg-[#161616] border border-[#2A2A2A] text-[#E8E8E8] font-sans")
         }`}
       >
-        <div>
+        <div className="[overflow-wrap:anywhere]">
           {role === "assistant" && !hasContent ? (
             isGenerating ? (
               <div className="flex items-center gap-1.5 py-1 select-none">
@@ -108,15 +113,22 @@ function MessageBubble({
               </div>
             ) : (
               <span className={`italic text-[11px] ${isLight ? "text-zinc-400" : "text-zinc-500"}`}>
-                {isInterrupted ? "Response interrupted." : "No response generated."}
+                {isInterrupted ? "Response interrupted." : isError ? "Error generating response." : "No response generated."}
               </span>
             )
           ) : role === "assistant" ? (
-            formatCleanMessage(content, onSelectCitation, isLight) 
+            formatCleanMessage(normalizeModelText(content), onSelectCitation, isLight) 
           ) : (
             <div className="whitespace-pre-wrap">{content}</div>
           )}
         </div>
+
+        {isError && (
+          <div className="mt-2 pt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono text-red-400 bg-red-950/40 border border-red-500/30 select-none">
+            <span>⚠️</span>
+            <span>Query Error</span>
+          </div>
+        )}
 
         {isInterrupted && (
           <div className="mt-2 pt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono text-amber-500/90 bg-amber-500/10 border border-amber-500/20 select-none">

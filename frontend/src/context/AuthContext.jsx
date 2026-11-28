@@ -12,7 +12,6 @@ export function AuthProvider({ children }) {
   const [authModal, setAuthModal] = useState({
     isOpen: false,
     targetRoute: null,
-    message: null,
   });
 
   useEffect(() => {
@@ -30,14 +29,21 @@ export function AuthProvider({ children }) {
       setLoading(false);
     });
 
-    return () => subscription.unsubscribe();
+    const handleUnauthorized = () => {
+      setAuthModal({ isOpen: true, targetRoute: null });
+    };
+    window.addEventListener("docent:unauthorized", handleUnauthorized);
+
+    return () => {
+      subscription.unsubscribe();
+      window.removeEventListener("docent:unauthorized", handleUnauthorized);
+    };
   }, []);
 
-  const openAuthModal = ({ targetRoute = null, message = null } = {}) => {
+  const openAuthModal = ({ targetRoute = null } = {}) => {
     setAuthModal({
       isOpen: true,
       targetRoute,
-      message,
     });
   };
 
@@ -45,7 +51,6 @@ export function AuthProvider({ children }) {
     setAuthModal({
       isOpen: false,
       targetRoute: null,
-      message: null,
     });
   };
 
@@ -115,6 +120,7 @@ export function AuthProvider({ children }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const context = useContext(AuthContext);
   if (!context) {

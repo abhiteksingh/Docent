@@ -12,7 +12,7 @@ function CitationDrawer({
   if (!isOpen || !citation) return null;
 
   const pageNumber = citation.page || 1;
-  const rawText = (citation.text || "").trim().replace(/^["“]|["”]$/g, "");
+  const rawText = (citation.text || citation.snippet || "").trim().replace(/^["“]|["”]$/g, "");
   const headerTopic = citation.header && citation.header !== "Concept Node" ? citation.header : null;
 
   const handleCopy = async () => {
@@ -48,7 +48,7 @@ function CitationDrawer({
         const textBlock = currentParagraph.join(" ").trim();
         if (textBlock) {
           elements.push(
-            <p key={`${keyPrefix}-${elements.length}`} className="leading-relaxed">
+            <p key={`${keyPrefix}-${elements.length}`} className="leading-relaxed [overflow-wrap:anywhere]">
               {textBlock}
             </p>
           );
@@ -71,7 +71,7 @@ function CitationDrawer({
         elements.push(
           <div key={`bullet-${idx}`} className="flex items-start gap-2 pl-1 py-0.5">
             <span className="text-zinc-400 select-none text-xs leading-relaxed">•</span>
-            <span className="flex-1 leading-relaxed">{bulletMatch[1]}</span>
+            <span className="flex-1 min-w-0 leading-relaxed [overflow-wrap:anywhere]">{bulletMatch[1]}</span>
           </div>
         );
         return;
@@ -86,7 +86,7 @@ function CitationDrawer({
             <span className="font-semibold text-zinc-400 select-none text-xs leading-relaxed shrink-0">
               {numberedMatch[1]}
             </span>
-            <span className="flex-1 leading-relaxed font-medium">{numberedMatch[2]}</span>
+            <span className="flex-1 min-w-0 leading-relaxed font-medium [overflow-wrap:anywhere]">{numberedMatch[2]}</span>
           </div>
         );
         return;

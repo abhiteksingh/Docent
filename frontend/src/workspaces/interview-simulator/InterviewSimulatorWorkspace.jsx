@@ -1,13 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import UploadZone from '../../components/UploadZone';
 import MessageList from '../../components/MessageList';
 import InterviewSimulatorSideBar from './InterviewSimulatorSideBar';
 import CitationDrawer from '../../components/CitationDrawer';
-import API_BASE, { authFetch } from '../../api';
+import API_BASE, { authFetch, parseErrorDetail, formatDropRejectionError } from '../../api';
 import { streamChat } from '../../stream';
 
-function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome, workspaceType }) {
+function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages, chats, setChats, onNavigateHome }) {
   const [question, setQuestion] = useState("");
   const [uploading, setUploading] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
@@ -18,64 +18,62 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
 
   // Deepened utility variables
   const [jobDescription, setJobDescription] = useState("");
+  const [, setAuditStatus] = useState("ok");
   const [cvAnalysis, setCvAnalysis] = useState({
-    strengths: ["Strong backend architecture experience in Python/FastAPI.", "Demonstrated unit test coverage optimization history."],
-    gaps: [
-      { label: "No cloud infrastructure listed", severity: "CRITICAL", rationale: "The JD mandates experience with AWS/GCP to deploy microservices." },
-      { label: "Missing Docker/Kubernetes container orchestrations", severity: "MINOR", rationale: "Preferred skill; minor gap since senior developers can quickly onboard." }
-    ],
-    vagueClaims: ["'Helped build a RAG application' — needs exact metrics (e.g. latency, chunk count)."]
+    strengths: [],
+    gaps: [],
+    vague_claims: []
   });
 
-  const [starFeedback, setStarFeedback] = useState([
-    { id: 1, criteria: "SITUATION", comment: "Well framed context about database latency issues.", pass: true, rewrite_suggestion: "During my time at Acme Corp, we hit a hard SQLite read/write lock bottleneck that increased API latency by 150ms during peak hours." },
-    { id: 2, criteria: "TASK", comment: "Identified the goal to migrate SQLite indices.", pass: true, rewrite_suggestion: "My objective was to decouple concurrent read paths and implement a low-latency metadata index using Pinecone and BM25." },
-    { id: 3, criteria: "ACTION", comment: "Good technical details on Pinecone metadata.", pass: true, rewrite_suggestion: "I designed a parent-child chunking system, created a hybrid sparse-dense rank fusion function, and migrated raw queries." },
-    { id: 4, criteria: "RESULT", comment: "Missing exact performance output percentages.", pass: false, rewrite_suggestion: "This optimization cut our average API response times from 280ms down to 45ms, a 6x speedup, while resolving lock contention." }
-  ]);
-
-  const [consistencyFlags, setConsistencyFlags] = useState([
-    { clause: "RAG Design Role", discrepancy: "Candidate stated 'I led the complete design of the vector database search pipeline', but the resume lists their role as 'collaborator/assistant on RAG service'." }
-  ]);
-
-  const [scoresHistory, setScoresHistory] = useState([
-    { round: 1, communication_clarity: 70, technical_depth: 60, star_completeness: 55, confidence_ratio: 90 },
-    { round: 2, communication_clarity: 75, technical_depth: 65, star_completeness: 65, confidence_ratio: 85 },
-    { round: 3, communication_clarity: 82, technical_depth: 72, star_completeness: 80, confidence_ratio: 95 }
-  ]);
+  const [starTargets, setStarTargets] = useState([]);
+  const [starFeedback, setStarFeedback] = useState([]);
+  const [consistencyFlags, setConsistencyFlags] = useState([]);
+  const [scoresHistory, setScoresHistory] = useState([]);
 
   const currentChat = chats.find(c => c.chat_id === chatId);
   const isProcessing = currentChat?.status === "processing";
   const isFailed = currentChat?.status === "failed";
 
-  useEffect(() => {
+  const [prevChatId, setPrevChatId] = useState(chatId);
+  const [prevAnalysisJson, setPrevAnalysisJson] = useState(undefined);
+
+  if (chatId !== prevChatId) {
+    setPrevChatId(chatId);
+    setQuestion("");
+    setJobDescription("");
     setError(null);
     setSelectedCitation(null);
     setContextChip(null);
     setActivePanel(null);
+  }
 
-    if (chatId && chats.length > 0) {
-      const activeChat = chats.find(c => c.chat_id === chatId);
-      if (activeChat && activeChat.analysis_results_json) {
-        try {
-          const parsed = JSON.parse(activeChat.analysis_results_json);
-          if (parsed.cv_analysis) setCvAnalysis(parsed.cv_analysis);
-          if (parsed.star_feedback) setStarFeedback(parsed.star_feedback);
-          if (parsed.consistency_flags) setConsistencyFlags(parsed.consistency_flags || []);
-          if (parsed.scores_history) setScoresHistory(parsed.scores_history || []);
-        } catch (e) {
-          console.error("Failed to parse career analysis results:", e);
-        }
+  const analysisJson = currentChat?.analysis_results_json || null;
+  if (analysisJson !== prevAnalysisJson) {
+    setPrevAnalysisJson(analysisJson);
+    if (chatId && analysisJson) {
+      try {
+        const parsed = JSON.parse(analysisJson);
+        if (parsed.audit_status) setAuditStatus(parsed.audit_status);
+        if (parsed.cv_analysis) setCvAnalysis(parsed.cv_analysis);
+        if (parsed.star_targets) setStarTargets(parsed.star_targets || []);
+        if (parsed.star_feedback) setStarFeedback(parsed.star_feedback || []);
+        if (parsed.consistency_flags) setConsistencyFlags(parsed.consistency_flags || []);
+        if (parsed.scores_history) setScoresHistory(parsed.scores_history || []);
+      } catch (e) {
+        console.error("Failed to parse career analysis results:", e);
       }
     } else {
-      setCvAnalysis({ tier: "", experience_years: 0, gaps: [], strengths: [] });
-      setStarFeedback({ situation: 0, task: 0, action: 0, result: 0, overall: 0, feedback: "" });
+      setCvAnalysis({ tier: "", experience_years: 0, gaps: [], strengths: [], vague_claims: [] });
+      setStarTargets([]);
+      setStarFeedback([]);
       setConsistencyFlags([]);
       setScoresHistory([]);
+      setAuditStatus("ok");
     }
-  }, [chatId, chats]);
+  }
 
   const onDrop = async (acceptedFiles) => {
+    if (!acceptedFiles || acceptedFiles.length === 0) return;
     setUploading(true);
     setError(null);
 
@@ -87,13 +85,14 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
 
       const response = await authFetch(`${API_BASE}/upload?workspace_type=interview-simulator`, {
         method: "POST",
-        body: formData
+        body: formData,
+        timeoutMs: 120000
       });
 
-      const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.detail || "Failed to parse PDF document.");
+        throw new Error(await parseErrorDetail(response, "Failed to parse document."));
       }
+      const data = await response.json();
 
       setChatId(data.chat_id);
       setMessages([]);
@@ -118,6 +117,8 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
 
   const { getRootProps, getInputProps } = useDropzone({
     onDrop,
+    onDropRejected: (rejections) => setError(formatDropRejectionError(rejections)),
+    maxSize: 20 * 1024 * 1024,
     accept: { 
       "application/pdf": [".pdf"],
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
@@ -174,7 +175,9 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
         });
       },
       onAnalysis: (data) => {
+        if (data.audit_status) setAuditStatus(data.audit_status);
         if (data.cv_analysis) setCvAnalysis(data.cv_analysis);
+        if (data.star_targets) setStarTargets(data.star_targets);
         if (data.star_feedback) setStarFeedback(data.star_feedback);
         if (data.consistency_flags) setConsistencyFlags(data.consistency_flags);
         if (data.scores_history) setScoresHistory(data.scores_history);
@@ -226,16 +229,11 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
 
   const calculateJDAlignment = (e) => {
     if (e) e.preventDefault();
-    if (!jobDescription.trim()) return;
-    setCvAnalysis({
-      strengths: ["Matches backend language criteria (Python).", "Direct correlation with FastAPI microservices requirements."],
-      gaps: [
-        { label: "Job requires cloud architecture experience.", severity: "CRITICAL", rationale: "Target JD emphasizes production multi-region AWS cloud deployments." },
-        { label: "Candidate has no SQL scale indexing listed.", severity: "MINOR", rationale: "Recommended for high throughput caching pipelines." }
-      ],
-      vagueClaims: ["Candidate metrics are self-reported without database query timing logs."]
-    });
-    setActivePanel("cv");
+    if (!jobDescription.trim() || chatLoading || isProcessing) return;
+    const jdText = jobDescription.trim();
+    setJobDescription("");
+    setActivePanel(null);
+    executeInterviewChat(`Please evaluate my resume against this target Job Description. Highlight my matched strengths, critical qualification gaps, and how I should position myself:\n\n${jdText}`);
   };
 
   const competencies = [
@@ -271,6 +269,7 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
         setMessages={setMessages}
         onNavigateHome={onNavigateHome}
         onDrop={onDrop}
+        setError={setError}
       />
 
       {/* Main Workspace Area with Tool Selector & Smooth Slideout Drawer */}
@@ -381,43 +380,65 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
 
-                  <div className="space-y-2">
-                    <h5 className="text-[9px] font-bold text-green-400 tracking-wider uppercase font-mono">MATCHED STRENGTHS</h5>
-                    <ul className="space-y-1.5 list-disc pl-3.5 text-zinc-300 leading-normal text-left font-sans text-[11px]">
-                      {cvAnalysis.strengths.map((s, idx) => <li key={idx}>{s}</li>)}
-                    </ul>
-                  </div>
-
-                  <div className="space-y-3 pt-3 border-t border-[#2D251D]">
-                    <h5 className="text-[9px] font-bold text-red-400 tracking-wider uppercase font-mono">EXPERIENCE GAPS</h5>
-                    <div className="space-y-2 text-left">
-                      {cvAnalysis.gaps.map((g, idx) => {
-                        const isObj = typeof g === 'object' && g !== null;
-                        const label = isObj ? g.label : g;
-                        const severity = isObj ? g.severity : "CRITICAL";
-                        const rationale = isObj ? g.rationale : "";
-                        
-                        return (
-                          <div key={idx} className="p-3 bg-[#120F0D] border border-[#2D251D] rounded-xl space-y-1">
-                            <div className="flex justify-between items-center">
-                              <span className="text-zinc-200 font-bold font-sans text-[11px]">{label}</span>
-                              <span className={`text-[7px] px-1.5 py-0.5 rounded border font-bold ${
-                                severity === "CRITICAL" ? "bg-red-950/40 text-red-400 border-red-500/30" : "bg-yellow-950/40 text-yellow-400 border-yellow-500/30"
-                              }`}>{severity}</span>
-                            </div>
-                            {rationale && <p className="text-[9px] text-[#9A958F] leading-snug font-sans">{rationale}</p>}
-                          </div>
-                        );
-                      })}
+                  {isProcessing ? (
+                    <div className="space-y-3 py-6 text-center animate-pulse">
+                      <div className="w-8 h-8 rounded-full bg-[#FFB04C]/20 text-[#FFB04C] flex items-center justify-center mx-auto text-sm">⏳</div>
+                      <p className="text-[11px] text-zinc-300 font-medium">Analyzing CV structure & detecting gaps...</p>
+                      <p className="text-[9px] text-zinc-500">Extracting verified strengths and qualification benchmarks</p>
                     </div>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="space-y-2">
+                        <h5 className="text-[9px] font-bold text-green-400 tracking-wider uppercase font-mono">MATCHED STRENGTHS</h5>
+                        {(cvAnalysis.strengths || []).length > 0 ? (
+                          <ul className="space-y-1.5 list-disc pl-3.5 text-zinc-300 leading-normal text-left font-sans text-[11px] [overflow-wrap:anywhere]">
+                            {(cvAnalysis.strengths || []).map((s, idx) => <li key={idx}>{s}</li>)}
+                          </ul>
+                        ) : (
+                          <p className="text-[10px] text-zinc-500 italic">No specific strengths parsed yet.</p>
+                        )}
+                      </div>
 
-                  <div className="space-y-2 pt-3 border-t border-[#2D251D]">
-                    <h5 className="text-[9px] font-bold text-yellow-400 tracking-wider uppercase font-mono">VAGUE OR IMPRECISE CLAIMS</h5>
-                    <ul className="space-y-1.5 list-disc pl-3.5 text-zinc-300 leading-normal text-left font-sans text-[11px]">
-                      {cvAnalysis.vagueClaims.map((v, idx) => <li key={idx}>{v}</li>)}
-                    </ul>
-                  </div>
+                      <div className="space-y-3 pt-3 border-t border-[#2D251D]">
+                        <h5 className="text-[9px] font-bold text-red-400 tracking-wider uppercase font-mono">EXPERIENCE GAPS</h5>
+                        <div className="space-y-2 text-left">
+                          {(cvAnalysis.gaps || []).length > 0 ? (
+                            (cvAnalysis.gaps || []).map((g, idx) => {
+                              const isObj = typeof g === 'object' && g !== null;
+                              const label = isObj ? g.label : g;
+                              const severity = isObj ? g.severity : "CRITICAL";
+                              const rationale = isObj ? g.rationale : "";
+                              
+                              return (
+                                <div key={idx} className="p-3 bg-[#120F0D] border border-[#2D251D] rounded-xl space-y-1">
+                                  <div className="flex justify-between items-center gap-2">
+                                    <span className="text-zinc-200 font-bold font-sans text-[11px] min-w-0 [overflow-wrap:anywhere]">{label}</span>
+                                    <span className={`text-[7px] px-1.5 py-0.5 rounded border font-bold shrink-0 ${
+                                      severity === "CRITICAL" ? "bg-red-950/40 text-red-400 border-red-500/30" : "bg-yellow-950/40 text-yellow-400 border-yellow-500/30"
+                                    }`}>{severity}</span>
+                                  </div>
+                                  {rationale && <p className="text-[9px] text-[#9A958F] leading-snug font-sans [overflow-wrap:anywhere]">{rationale}</p>}
+                                </div>
+                              );
+                            })
+                          ) : (
+                            <p className="text-[10px] text-zinc-500 italic">No qualification gaps detected.</p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 pt-3 border-t border-[#2D251D]">
+                        <h5 className="text-[9px] font-bold text-yellow-400 tracking-wider uppercase font-mono">VAGUE OR IMPRECISE CLAIMS</h5>
+                        {(cvAnalysis.vague_claims || cvAnalysis.vagueClaims || []).length > 0 ? (
+                          <ul className="space-y-1.5 list-disc pl-3.5 text-zinc-300 leading-normal text-left font-sans text-[11px] [overflow-wrap:anywhere]">
+                            {(cvAnalysis.vague_claims || cvAnalysis.vagueClaims || []).map((v, idx) => <li key={idx}>{v}</li>)}
+                          </ul>
+                        ) : (
+                          <p className="text-[10px] text-zinc-500 italic">Metrics and claims are cleanly quantified.</p>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -425,28 +446,56 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
                 <div className="flex-grow flex flex-col gap-4 overflow-y-auto pr-1 animate-fade-in" style={{ scrollbarWidth: 'thin' }}>
                   <div className="flex items-center justify-between border-b border-[#2D251D] pb-3 shrink-0">
                     <h4 className="text-[10px] font-bold text-[#FFB04C] tracking-widest uppercase flex items-center gap-1">
-                      <span>STAR COACHING LOG</span>
+                      <span>STAR COACHING & TARGETS</span>
                     </h4>
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
 
-                  <div className="space-y-3">
-                    {starFeedback.map(f => (
-                      <div key={f.id} className="p-3 bg-[#161310] border border-[#2D251D] rounded-xl text-left space-y-1.5">
-                        <div className="flex justify-between font-bold font-mono">
-                          <span className="text-[#FFB04C] text-[10px]">{f.criteria}</span>
-                          <span className={f.pass ? "text-green-400 text-[9px]" : "text-red-400 text-[9px]"}>{f.pass ? "✓ PASS" : "✗ IMPROVE"}</span>
-                        </div>
-                        <p className="text-[10px] leading-relaxed text-zinc-300 font-sans">"{f.comment}"</p>
-                        
-                        {f.rewrite_suggestion && (
-                          <div className="mt-2 pt-2 border-t border-[#2D251D]/60">
-                            <p className="text-[8px] text-[#FFB04C] uppercase font-bold font-mono">Suggested STAR Rewrite:</p>
-                            <p className="text-zinc-200 font-sans italic text-[10px] leading-relaxed">"{f.rewrite_suggestion}"</p>
+                  {/* Pre-populated STAR Preparation Targets from Ingestion */}
+                  {(starTargets || []).length > 0 && (
+                    <div className="space-y-2">
+                      <h5 className="text-[9px] font-bold text-[#FFB04C] tracking-wider uppercase font-mono">STAR PREPARATION TARGETS (FROM CV)</h5>
+                      <div className="space-y-2">
+                        {(starTargets || []).map((target) => (
+                          <div key={target.id} className="p-3 bg-[#120F0D] border border-[#2D251D] rounded-xl text-left space-y-1">
+                            <span className="text-[#FFB04C] font-mono font-bold text-[10px] block [overflow-wrap:anywhere]">{target.topic}</span>
+                            <p className="text-[10px] text-zinc-300 font-sans leading-relaxed [overflow-wrap:anywhere]">{target.target_situation}</p>
+                            {target.coaching_tip && (
+                              <p className="text-[9px] text-zinc-400 font-sans italic pt-1 border-t border-[#2D251D]/60 [overflow-wrap:anywhere]">
+                                Tip: {target.coaching_tip}
+                              </p>
+                            )}
                           </div>
-                        )}
+                        ))}
                       </div>
-                    ))}
+                    </div>
+                  )}
+
+                  {/* Live Round-by-Round Feedback */}
+                  <div className="space-y-2 pt-2 border-t border-[#2D251D]">
+                    <h5 className="text-[9px] font-bold text-zinc-400 tracking-wider uppercase font-mono">ROUND COACHING FEEDBACK</h5>
+                    {(starFeedback || []).length > 0 ? (
+                      <div className="space-y-3">
+                        {(starFeedback || []).map(f => (
+                          <div key={f.id} className="p-3 bg-[#161310] border border-[#2D251D] rounded-xl text-left space-y-1.5">
+                            <div className="flex justify-between gap-2 font-bold font-mono">
+                              <span className="text-[#FFB04C] text-[10px] min-w-0 [overflow-wrap:anywhere]">{f.criteria}</span>
+                              <span className={f.pass ? "text-green-400 text-[9px] shrink-0" : "text-red-400 text-[9px] shrink-0"}>{f.pass ? "✓ PASS" : "✗ IMPROVE"}</span>
+                            </div>
+                            <p className="text-[10px] leading-relaxed text-zinc-300 font-sans [overflow-wrap:anywhere]">"{f.comment}"</p>
+                            
+                            {f.rewrite_suggestion && (
+                              <div className="mt-2 pt-2 border-t border-[#2D251D]/60">
+                                <p className="text-[8px] text-[#FFB04C] uppercase font-bold font-mono">Suggested STAR Rewrite:</p>
+                                <p className="text-zinc-200 font-sans italic text-[10px] leading-relaxed [overflow-wrap:anywhere]">"{f.rewrite_suggestion}"</p>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-zinc-500 italic py-2">Reply to mock interview questions in chat to receive live STAR evaluation critiques.</p>
+                    )}
                   </div>
                 </div>
               )}
@@ -460,7 +509,7 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
                     <button onClick={() => setActivePanel(null)} className="text-zinc-400 hover:text-white cursor-pointer text-xs">✕</button>
                   </div>
 
-                  {scoresHistory.length > 0 && (
+                  {(scoresHistory || []).length > 0 && (
                     <div className="bg-[#120F0D] border border-[#2D251D] rounded-xl p-3.5 flex flex-col gap-2">
                       <svg width="240" height="90" className="overflow-visible select-none mx-auto">
                         <line x1="15" y1="15" x2="225" y2="15" stroke="#2D251D" strokeWidth="1" />
@@ -492,16 +541,25 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
                     </div>
                   )}
 
-                  {consistencyFlags.length > 0 && (
+                  {(consistencyFlags || []).length > 0 && (
                     <div className="space-y-2 pt-2 border-t border-[#2D251D]">
                       <h5 className="text-[9px] font-bold text-red-400 tracking-wider uppercase font-mono">RESUME CONSISTENCY ALERTS</h5>
                       <div className="space-y-2">
-                        {consistencyFlags.map((flag, idx) => (
-                          <div key={idx} className="p-3 bg-red-950/20 border border-red-500/25 rounded-xl text-left leading-normal text-zinc-300 font-sans text-[10px]">
-                            <p className="text-red-400 font-bold mb-0.5 font-mono text-[9px]">Discrepancy: {flag.clause}</p>
-                            <p className="italic text-zinc-300">"{flag.discrepancy}"</p>
-                          </div>
-                        ))}
+                        {(consistencyFlags || []).map((flag, idx) => {
+                          const isObj = typeof flag === 'object' && flag !== null;
+                          const claimText = isObj ? (flag.claim || flag.clause || "Candidate Claim") : String(flag);
+                          const statusText = isObj ? (flag.status || "FLAG") : "FLAG";
+                          const detailText = isObj ? (flag.discrepancy || flag.citation || "") : "";
+                          return (
+                            <div key={idx} className="p-3 bg-red-950/20 border border-red-500/25 rounded-xl text-left leading-normal text-zinc-300 font-sans text-[10px]">
+                              <div className="flex justify-between items-center mb-0.5">
+                                <span className="text-red-400 font-bold font-mono text-[9px]">{claimText}</span>
+                                <span className="text-[7px] px-1 py-0.5 rounded bg-red-950/60 border border-red-500/40 text-red-300 font-mono font-bold uppercase">{statusText}</span>
+                              </div>
+                              {detailText && <p className="italic text-zinc-300">{detailText}</p>}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -522,6 +580,13 @@ function InterviewSimulatorWorkspace({ chatId, setChatId, messages, setMessages,
           </div>
 
           <div className="flex-1 flex flex-col h-full overflow-hidden p-6 max-w-none w-full px-8 justify-center">
+            {error && (
+              <div className="mb-3 p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-300 text-xs flex items-center justify-between animate-fade-in shrink-0 select-none">
+                <span className="flex items-center gap-2"><span>⚠️</span> {error}</span>
+                <button onClick={() => setError(null)} className="text-red-400 hover:text-white ml-2 cursor-pointer font-bold text-xs">✕</button>
+              </div>
+            )}
+
             {!chatId && (
               <div className="flex-1 flex flex-col items-center justify-center">
                 <UploadZone uploading={uploading} getInputProps={getInputProps} getRootProps={getRootProps} />
