@@ -269,6 +269,13 @@ async def upload_chat(
     except ValueError as val_err:
         raise HTTPException(status_code=400, detail=str(val_err))
 
+    if wt == WorkspaceType.INTERVIEW_SIMULATOR and len(files) > 1:
+        raise UploadRefused(400, "Add only your CV here. You can add the job advert on the next screen.")
+    if wt == WorkspaceType.SPREADSHEET_ANALYTICS:
+        for file in files:
+            if not (file.filename or "").lower().endswith((".xlsx", ".csv")):
+                raise UploadRefused(400, f"{shown_name(file.filename or '')} isn't a spreadsheet. Use .xlsx or .csv here.")
+
     vector_service = await resolve_workspace_vector_service(request, wt.value, get_vector_service)
     file_payloads = []
     max_upload_bytes = settings.max_upload_mb * 1024 * 1024
