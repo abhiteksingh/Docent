@@ -49,7 +49,7 @@ PDF, `.docx`, `.pptx`, `.xlsx`, `.csv`, `.txt` and `.md`. An upload can have up 
 
 ## Built with
 
-| | |
+| Part | Made with |
 |---|---|
 | **Frontend** | React 19, Vite, Tailwind CSS 4 |
 | **Backend** | Python 3.13, FastAPI, SQLAlchemy |
