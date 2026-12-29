@@ -1,11 +1,10 @@
 import json
 import logging
-import re
 from typing import List, Tuple, Optional, Dict, Any, TYPE_CHECKING
 from fastapi.concurrency import run_in_threadpool
 from backend.app.services.search_utils import SimpleBM25, reciprocal_rank_fusion
-from backend.app.services.parser_service import extract_topic_header
 from backend.app.config.workspace_registry import RetrievalConfig
+from backend.app.workspaces.base import BaseWorkspace
 
 if TYPE_CHECKING:
     from backend.app.services.vector_service import PineconeVectorService
@@ -13,6 +12,16 @@ else:
     PineconeVectorService = Any
 
 logger = logging.getLogger(__name__)
+WHOLE_FILE_CHARS = 8000
+SEARCH_CHARS = 8000
+LABEL_CHARS = 50
+
+def _source_page(value):
+    try:
+        number = float(value)
+        return str(int(number)) if number > 0 and number.is_integer() else ""
+    except (TypeError, ValueError, OverflowError):
+        return ""
 
 class RetrievalService:
     async def retrieve_context(
@@ -21,37 +30,58 @@ class RetrievalService:
         question: str,
         page: Optional[int],
         chunks_json: Optional[str],
-        vector_service: PineconeVectorService,
+        vector_service: Optional[PineconeVectorService],
         config: RetrievalConfig,
-        raw_text: Optional[str] = None
+        raw_text: Optional[str] = None,
+        strict_evidence: bool = False,
     ) -> Tuple[str, List[dict], Dict[str, Any]]:
-        """
-        Executes parametrized search based on Workspace RetrievalConfig.
-        Supports HYBRID, DENSE_FIRST, and SPARSE_FIRST modes, and handles
-        CHUNK, PARENT, and DOCUMENT context granularities.
-        Returns:
-            - context: str
-            - unique_citations: List[dict]
-            - search_meta: Dict[str, Any] (is_full_scan, searched_pages, searched_passages_summary)
-        """
-        # 1. Handle DOCUMENT granularity immediately (returns whole document text)
         if config.retrieval_granularity.upper() == "DOCUMENT":
             logger.info(f"Retrieving whole document context for session {chat_id}")
-            citations = [{
-                "page": 1,
-                "filename": "Document",
-                "header": "Full Document Context Reference",
-                "text": raw_text[:500] + "..." if raw_text else ""
-            }]
+            try:
+                pages = json.loads(chunks_json) if chunks_json else []
+            except (TypeError, ValueError):
+                pages = []
+            has_page_metadata = bool(pages) and all(_source_page(p.get("page")) for p in pages)
+            if page is not None:
+                pages = [p for p in pages if _source_page(page) and _source_page(p.get("page")) == _source_page(page)]
+            all_references = [{"page": int(_source_page(p.get("page"))) if _source_page(p.get("page")) else None, "filename": p.get("filename", ""),
+                          "source_id": p.get("source_id", ""),
+                          "text": p.get("parent", p.get("child", ""))} for p in pages
+                              if p.get("parent", p.get("child", ""))]
+            references = []
+            blocks = []
+            for ref in all_references:
+                location = f", Page {ref['page']}" if ref["page"] is not None else ""
+                label = f"[Source: {ref['filename']}, {ref['source_id']}{location}]\n"
+                low, high = 0, len(ref["text"])
+                while low < high:
+                    middle = (low + high + 1) // 2
+                    candidate = "\n\n".join(blocks + [label + ref["text"][:middle]])
+                    page_attribute = ",".join(map(str, sorted({p["page"] for p in references + [ref] if p["page"] is not None})))
+                    if len(BaseWorkspace.sanitize_untrusted_text(candidate)) + len(page_attribute) <= 30000:
+                        low = middle
+                    else:
+                        high = middle - 1
+                excerpt = ref["text"][:low]
+                if not excerpt:
+                    break
+                references.append({**ref, "text": excerpt})
+                blocks.append(label + excerpt)
+                if len(excerpt) < len(ref["text"]):
+                    break
+            context = "\n\n".join(blocks)
+            full_scan = (page is None and bool(references or raw_text)
+                         and (bool(references) or len(BaseWorkspace.sanitize_untrusted_text(raw_text or "")) <= 30000)
+                         and len(references) == len(all_references)
+                         and all(a["text"] == b["text"] for a, b in zip(references, all_references)))
+            searched_pages = sorted({p["page"] for p in references if p["page"] is not None})
             search_meta = {
-                "is_full_scan": True,
-                "searched_pages": [1],
-                "total_chunks": 1,
-                "searched_passages_summary": "Full Document"
+                "is_full_scan": full_scan,
+                "searched_pages": searched_pages,
+                "retrieval_status": "ambiguous" if page is not None and not references and not has_page_metadata else "no_match" if page is not None and not references else "matched"
             }
-            return raw_text or "", citations, search_meta
+            return context or (raw_text or "" if page is None and not pages else ""), references, search_meta
 
-        # Parse stored parent-child chunks mapping
         if chunks_json:
             try:
                 chunks = json.loads(chunks_json)
@@ -62,182 +92,245 @@ class RetrievalService:
 
         filter_dict = {"page": int(page)} if page is not None else None
 
-        # Check for small-document full scan threshold
-        # Small documents (<= 25 chunks or < 35,000 raw text chars) can be scanned exhaustively
-        # before asserting that a clause or term is truly absent from the document.
-        is_small_doc = (0 < len(chunks) <= 25) or (bool(raw_text) and len(raw_text) < 35000)
-        is_absence_query = bool(re.search(
-            r"\b(missing|absent|lack|contain|does (the|it|this)|is there|any clause|any mention|exist|found|omitted|without)\b",
-            question.lower()
-        ))
-        
+        scan_passages = {
+            (c.get("parent") or c.get("child") or "",
+             c.get("filename", ""), _source_page(c.get("page")), c.get("source_id", ""))
+            for c in chunks
+        }
+        sizes = {}
+        for text, filename, number, source_id in scan_passages:
+            if page is not None and number != _source_page(page):
+                continue
+            size = len(BaseWorkspace.sanitize_untrusted_text(text or "")) + len(filename or "") + len(source_id or "") + LABEL_CHARS
+            sizes[text] = sizes.get(text, 0) + size
+        fits = sum(sizes.values()) <= WHOLE_FILE_CHARS
+
         full_scan_triggered = False
-        if chunks and is_small_doc and is_absence_query:
-            logger.info(f"Small document absence query detected ({len(chunks)} chunks). Running exhaustive full-document scan.")
+        dense_failed = False
+        ambiguous_sources = False
+        ranked_sources = {}
+        if chunks and fits and page is None:
             full_scan_triggered = True
-            sorted_chunks = sorted(chunks, key=lambda c: (int(c.get("page", 1)), c.get("child", "")))
-            if config.retrieval_granularity.upper() == "CHUNK":
-                fused_texts = [c["child"] for c in sorted_chunks]
-            else:
-                seen_parents = set()
-                fused_texts = []
-                for c in sorted_chunks:
-                    p = c.get("parent", c.get("child", ""))
-                    if p not in seen_parents:
-                        seen_parents.add(p)
-                        fused_texts.append(p)
+            fused_texts = list(dict.fromkeys(c.get("parent", c.get("child", "")) for c in chunks))
             dense_docs = []
         else:
-            # 2. Fetch dense semantic results from Pinecone
-            try:
-                raw_dense_docs = await vector_service.similarity_search(chat_id, question, k=config.top_k, filter=filter_dict)
-                threshold = getattr(config, "similarity_threshold", 0.45)
-                dense_docs = [(doc, score) for doc, score in raw_dense_docs if score >= threshold]
-                if not dense_docs and raw_dense_docs:
-                    dense_docs = raw_dense_docs[:config.top_k]
-            except Exception as e:
-                logger.error(f"Vector search similarity query failed: {e}")
-                dense_docs = []
+            dense_docs = []
+            if vector_service is not None:
+                try:
+                    raw_dense_docs = await vector_service.similarity_search(chat_id, question, k=config.top_k, filter=filter_dict)
+                    if page is not None:
+                        raw_dense_docs = [(doc, score) for doc, score in raw_dense_docs
+                                          if _source_page(doc.metadata.get("page")) == _source_page(page)]
+                    threshold = config.similarity_threshold
+                    dense_docs = [(doc, score) for doc, score in raw_dense_docs
+                                  if score >= threshold and (page is None or _source_page(doc.metadata.get("page")) == _source_page(page))]
+                    if not dense_docs and raw_dense_docs:
+                        dense_docs = raw_dense_docs[:config.top_k]
+                except Exception as e:
+                    dense_failed = True
+                    logger.error("Vector search failed for chat %s (%s)", chat_id, type(e).__name__)
 
-            # 3. Run local BM25 sparse search on child chunks
             if chunks:
-                filtered_chunks = [c for c in chunks if c["page"] == page] if page is not None else chunks
+                filtered_chunks = [c for c in chunks if _source_page(page) and _source_page(c.get("page")) == _source_page(page)] if page is not None else chunks
                 child_texts = [c["child"] for c in filtered_chunks]
                 if child_texts:
                     def _compute_bm25(texts: List[str], query: str, k: int) -> List[Tuple[str, float]]:
-                        bm25 = SimpleBM25(texts)
+                        bm25 = SimpleBM25(list(dict.fromkeys(texts)) if strict_evidence else texts)
                         results = bm25.search(query, k=k)
                         return [(doc, score) for doc, score in results if score > 0.0]
 
                     sparse_child_results = await run_in_threadpool(_compute_bm25, child_texts, question, config.top_k)
-                    
-                    sparse_results = []
+
+                    sparse_source_results = []
                     for child_text, score in sparse_child_results:
-                        match = next((c for c in filtered_chunks if c["child"] == child_text), None)
-                        if match:
-                            if config.retrieval_granularity.upper() == "CHUNK":
-                                sparse_results.append((match["child"], score))
-                            else:  # PARENT
-                                sparse_results.append((match["parent"], score))
+                        matches = [c for c in filtered_chunks if c["child"] == child_text]
+                        for match in matches:
+                            identity = (match["parent"], str(match.get("filename") or ""),
+                                        _source_page(match.get("page")), str(match.get("source_id") or ""))
+                            if not any(existing == identity for existing, _ in sparse_source_results):
+                                sparse_source_results.append((identity, score))
                 else:
-                    sparse_results = []
+                    sparse_source_results = []
             else:
-                sparse_results = []
+                sparse_source_results = []
 
-            # 4. Map dense results to correct granularity
-            dense_results = []
+            dense_source_results = []
             for doc, score in dense_docs:
-                if config.retrieval_granularity.upper() == "CHUNK":
-                    text_content = doc.metadata.get("child_content", doc.page_content)
-                else:  # PARENT
-                    text_content = doc.page_content
-                dense_results.append((text_content, score))
+                identity = (doc.page_content, str(doc.metadata.get("filename") or ""),
+                            _source_page(doc.metadata.get("page")), str(doc.metadata.get("source_id") or ""))
+                if not any(existing == identity for existing, _ in dense_source_results):
+                    dense_source_results.append((identity, score))
 
-            # 5. Resolve weights based on retrieval_mode
-            if config.weight_override is not None:
-                dense_weight = config.weight_override
-                sparse_weight = 1.0 - config.weight_override
-            else:
-                mode = config.retrieval_mode.upper()
-                if mode == "DENSE_FIRST":
-                    dense_weight = 0.8
-                    sparse_weight = 0.2
-                elif mode == "SPARSE_FIRST":
-                    dense_weight = 0.2
-                    sparse_weight = 0.8
-                else:  # HYBRID
-                    dense_weight = 0.5
-                    sparse_weight = 0.5
+            dense_weight = 0.5 if config.weight_override is None else config.weight_override
+            sparse_weight = 1.0 - dense_weight
 
-            # 6. Fuse rankings using Weighted Reciprocal Rank Fusion (RRF)
-            fused_texts = reciprocal_rank_fusion(
-                dense_results=dense_results,
-                sparse_results=sparse_results,
+            fused_sources = reciprocal_rank_fusion(
+                dense_results=dense_source_results,
+                sparse_results=sparse_source_results,
                 rrf_k=config.rrf_k,
-                top_k=config.top_k,
+                top_k=len(dense_source_results) + len(sparse_source_results),
                 dense_weight=dense_weight,
                 sparse_weight=sparse_weight
             )
+            for text, filename, page_number, source_id in fused_sources:
+                ranked_sources.setdefault(text, []).append((filename, page_number, source_id))
+            found = list(ranked_sources)
 
-            # 6b. Overview Fallback: If enabled for this workspace and no chunk matched, supply top document chunks
-            if getattr(config, "enable_overview_fallback", False) and not fused_texts:
-                if chunks:
-                    initial_chunks = chunks[:config.top_k]
-                    for c in initial_chunks:
-                        chunk_txt = c["parent"] if config.retrieval_granularity.upper() != "CHUNK" else c["child"]
-                        if chunk_txt not in fused_texts:
-                            fused_texts.append(chunk_txt)
-                elif raw_text:
-                    fused_texts.append(raw_text[:2500])
+            opening = None
+            if config.enable_overview_fallback:
+                scoped = [c for c in chunks if page is None or _source_page(c.get("page")) == _source_page(page)]
+                passages = list(dict.fromkeys(c["parent"] for c in scoped))
+                if not found and not dense_failed:
+                    found = passages
+                elif found and page is None and passages:
+                    opening = passages[0]
 
-        # 7. Construct Citations and Format prompt context with page identifiers
+            fused_texts = []
+            room = SEARCH_CHARS - sizes.get(opening, 0)
+            for text in found:
+                size = 0 if text == opening else sizes.get(text, len(text) + LABEL_CHARS)
+                if len(fused_texts) < config.top_k and (size <= room or not fused_texts):
+                    fused_texts.append(text)
+                    room -= size
+            if opening and opening not in fused_texts:
+                fused_texts.append(opening)
+
         citations = []
         formatted_context_blocks = []
-        
+        deferred_sources = []
+        most_passages = len(scan_passages) if full_scan_triggered else max(config.top_k, len(fused_texts))
+
+        def add_strict_passage(text, filename, page_num, source_id):
+            passage_id = f"P{len(citations) + 1}"
+            citations.append({"page": page_num, "filename": filename,
+                              "source_id": source_id,
+                              "text": text, "passage_id": passage_id})
+            formatted_context_blocks.append(f"[Passage {passage_id}] [Source: {filename}, {source_id}, Page {page_num}]\n{text}")
+
         for text in fused_texts:
-            page_num = 1
+            page_num = None
             filename = ""
-            # Try to find page number and filename in dense results first
+            if strict_evidence:
+                local_matches = [c for c in chunks if c["parent"] == text
+                                 and (page is None or c.get("page") == page)]
+                dense_matches = [doc for doc, _ in dense_docs if doc.page_content == text]
+                ordered_sources = []
+                for filename_value, page_value, source_id in (
+                    ranked_sources.get(text, [])
+                    + [(doc.metadata.get("filename"), doc.metadata.get("page"), doc.metadata.get("source_id", "")) for doc in dense_matches]
+                    + [(c.get("filename"), c.get("page"), c.get("source_id", "")) for c in local_matches]
+                ):
+                    try:
+                        page_value = int(float(page_value))
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if not source_id:
+                        same_location = [c for c in local_matches if c.get("filename") == filename_value
+                                         and str(c.get("page")) == str(page_value)]
+                        possible_ids = {str(c.get("source_id") or "") for c in same_location}
+                        if possible_ids == {""} and len(same_location) > 1:
+                            ambiguous_sources = True
+                            continue
+                        if len(possible_ids) > 1:
+                            continue
+                        if possible_ids:
+                            source_id = possible_ids.pop()
+                    source = (str(filename_value), page_value, str(source_id or ""))
+                    if filename_value and page_value > 0 and source not in ordered_sources:
+                        ordered_sources.append(source)
+                if ordered_sources and len(citations) < most_passages:
+                    filename_value, page_value, source_id = ordered_sources[0]
+                    add_strict_passage(text, filename_value, page_value, source_id)
+                    deferred_sources.extend((text, name, number, identity) for name, number, identity in ordered_sources[1:])
+                continue
             dense_match = next(
-                (doc for doc, _ in dense_docs if doc.metadata.get("child_content") == text or doc.page_content == text),
+                (doc for doc, _ in dense_docs if doc.page_content == text),
                 None
             )
             if dense_match:
-                page_num = dense_match.metadata.get("page", 1)
+                page_num = dense_match.metadata.get("page")
                 filename = dense_match.metadata.get("filename", "")
+                source_id = dense_match.metadata.get("source_id", "")
             else:
-                # Fallback to local database chunks
+                source_id = ""
                 sparse_match = next(
-                    (c for c in chunks if c["child"] == text or c["parent"] == text),
+                    (c for c in chunks if c["parent"] == text
+                     and (page is None or c.get("page") == page)),
                     None
                 )
                 if sparse_match:
-                    page_num = sparse_match.get("page", 1)
+                    page_num = sparse_match.get("page")
                     filename = sparse_match.get("filename", "")
-                    
-            try:
-                page_num = int(float(page_num))
-            except (ValueError, TypeError):
-                page_num = 1
-                
-            citations.append({
+                    source_id = sparse_match.get("source_id", "")
+
+            if ranked_sources.get(text):
+                filename, page_num, source_id = ranked_sources[text][0]
+
+            page_num = int(_source_page(page_num)) if _source_page(page_num) else None
+
+            citation = {
                 "page": page_num,
                 "filename": filename,
-                "header": extract_topic_header(text),
+                "source_id": source_id,
                 "text": text
-            })
-            source_label = f"[Source: {filename}, Page {page_num}]" if filename else f"[Source: Page {page_num}]"
+            }
+            citations.append(citation)
+            source_label = f"[Source: {filename or 'Document'}{f', Page {page_num}' if page_num is not None else ''}]"
             formatted_context_blocks.append(f"{source_label}\n{text}")
+            for chunk in chunks:
+                if page is not None and chunk.get("page") != page:
+                    continue
+                chunk_text = chunk.get("parent")
+                if chunk_text != text or not chunk.get("source_id"):
+                    continue
+                other_page = _source_page(chunk.get("page"))
+                other = {"page": int(other_page) if other_page else None, "filename": chunk.get("filename", ""),
+                         "source_id": chunk["source_id"], "text": text}
+                if any((c.get("source_id"), c.get("filename"), c.get("page"), c.get("text")) ==
+                       (other["source_id"], other["filename"], other["page"], other["text"]) for c in citations):
+                    continue
+                citations.append(other)
+                location = f", Page {other['page']}" if other["page"] is not None else ""
+                formatted_context_blocks.append(f"[Source: {other['filename']}, {other['source_id']}{location}]\n{text}")
 
-        # Deduplicate citations and sort in ascending order of page number
+        for text, filename, page_num, source_id in deferred_sources:
+            if len(citations) >= most_passages:
+                break
+            add_strict_passage(text, filename, page_num, source_id)
+
         unique_citations = []
         seen_cit_keys = set()
         for cit in citations:
-            key = (cit.get("filename", ""), cit.get("page", 1))
+            key = cit["passage_id"] if strict_evidence else (cit.get("source_id", ""), cit.get("filename", ""), cit.get("page"), cit.get("text"))
             if key not in seen_cit_keys:
                 seen_cit_keys.add(key)
                 unique_citations.append(cit)
 
-        unique_citations.sort(key=lambda c: (c.get("filename", ""), int(c.get("page", 1))))
+        unique_citations.sort(key=lambda c: (c.get("filename", ""), c.get("page") or 0))
 
         context = "\n\n".join(formatted_context_blocks)
-        
-        # Build search metadata to distinguish full scan from top-k passage search
-        if full_scan_triggered:
-            all_pages = sorted(list(set(int(c.get("page", 1)) for c in chunks))) if chunks else [c.get("page", 1) for c in unique_citations]
+
+        sent = {(c["text"], c.get("filename") or "", _source_page(c.get("page")), c.get("source_id") or "") for c in unique_citations}
+        all_sent = page is None and bool(sent) and all(
+            (text, filename or "", number, source_id or "") in sent
+            for text, filename, number, source_id in scan_passages if text and text.strip()
+        )
+
+        if all_sent:
+            all_pages = sorted({int(value) for c in chunks if (value := _source_page(c.get("page")))}) if chunks else sorted({c["page"] for c in unique_citations if c.get("page") is not None})
             search_meta = {
                 "is_full_scan": True,
                 "searched_pages": all_pages,
-                "total_chunks": len(chunks),
-                "searched_passages_summary": f"Full Document (Pages {', '.join(map(str, all_pages))})" if all_pages else "Full Document"
             }
         else:
-            searched_pages = sorted(list(set(cit.get("page", 1) for cit in unique_citations)))
+            searched_pages = sorted({cit["page"] for cit in unique_citations if cit.get("page") is not None})
             search_meta = {
                 "is_full_scan": False,
                 "searched_pages": searched_pages,
-                "total_chunks": len(chunks),
-                "searched_passages_summary": f"Pages {', '.join(map(str, searched_pages))}" if searched_pages else "None"
             }
 
+        search_meta["retrieval_status"] = (
+            "full_scan" if full_scan_triggered and unique_citations else "matched" if unique_citations else "ambiguous" if ambiguous_sources or (page is not None and any(not _source_page(c.get("page")) for c in chunks)) else "unavailable" if dense_failed else "no_match"
+        )
+        search_meta["limited_full_scan"] = bool(chunks) and page is None and not search_meta["is_full_scan"]
         return context, unique_citations, search_meta

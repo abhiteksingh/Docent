@@ -8,7 +8,6 @@ from backend.app.services.history_service import build_cleaned_history
 class State(TypedDict, total=False):
     chat_id: str
     context: str
-    raw_context: Optional[str]
     search_meta: Optional[dict]
     question: str
     answer: str
@@ -19,20 +18,14 @@ class State(TypedDict, total=False):
     chat_data: Optional[dict]
     tool_payload: Optional[dict]
     suggestions: Optional[list]
+    prior_messages: list
 
 async def chat_node(state: State):
-    chat_repo = state["chat_repo"]
-    workspace_type = state.get("workspace_type", "chat")
-    
-    # Asynchronously load message history
-    history = await chat_repo.load_messages(state["chat_id"])
+    workspace_type = state["workspace_type"]
+    history = state["prior_messages"]
     history_text = build_cleaned_history(history, max_items=10)
 
-    # Dispatch via modular workspace package handler
     ws_handler = get_workspace(workspace_type)
-    if not ws_handler:
-        ws_handler = get_workspace("chat")
-        
     res = await ws_handler.execute_chat(state, history_text)
 
     response_payload = {

@@ -1,4 +1,4 @@
-import { Routes, Route, useNavigate, useLocation } from 'react-router-dom'
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 
 import GeneralWorkspace from "./workspaces/general/GeneralWorkspace"
@@ -9,23 +9,20 @@ import InterviewSimulatorWorkspace from "./workspaces/interview-simulator/Interv
 import { GoogleOAuthProvider } from '@react-oauth/google'
 import LandingPage from "./components/LandingPage"
 import AuthModal from "./components/AuthModal"
-import { AuthProvider } from "./context/AuthContext"
+import LegalPage from "./components/LegalPage"
+import { AuthProvider, useAuth } from "./context/AuthContext"
 import { ROUTES } from "./routes"
-import API_BASE, { authFetch } from "./api"
+import API_BASE, { authFetch, fetchChatStatuses } from "./api"
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
-function App() {
+function AppContent({ onNavigate, onSignOut }) {
   const [messages, setMessages] = useState([])
   const [chatId, setChatId] = useState("")
   const [chats, setChats] = useState([])
 
-  const navigate = useNavigate()
   const location = useLocation()
 
-  const navigateTo = (route) => navigate(route.path)
-
-  // Reset workspace state on route change to maintain strict workspace isolation
   const [prevPath, setPrevPath] = useState(location.pathname)
   if (location.pathname !== prevPath) {
     setPrevPath(location.pathname)
@@ -34,29 +31,67 @@ function App() {
     setChats([])
   }
 
-  // Poll for updates if any chat is still processing in the background
+  const currentRoute = Object.values(ROUTES).find(r => r.path === location.pathname)
+  const workspaceType = currentRoute.name
+  const selectedStatus = chats.find(chat => chat.chat_id === chatId)?.status
+  const processingIds = chats.filter(chat => chat.status === "processing").map(chat => chat.chat_id).sort().join(",")
+
   useEffect(() => {
-    const hasProcessing = chats.some(c => c.status === "processing")
-    if (!hasProcessing) return
-
-    const currentRoute = Object.values(ROUTES).find(r => r.path === location.pathname)
-    const wType = (currentRoute && currentRoute.name !== ROUTES.LANDING.name) ? currentRoute.name : ""
-    const queryParam = wType ? `?workspace_type=${wType}` : ""
-
-    const interval = setInterval(async () => {
+    if (!chatId || !workspaceType) return
+    let cancelled = false
+    let timer
+    let delay = 2000
+    async function loadSelectedChat() {
       try {
-        const response = await authFetch(`${API_BASE}/chats${queryParam}`)
-        if (response.ok) {
-          const data = await response.json()
-          setChats(data.chats)
-        }
+        const response = await authFetch(`${API_BASE}/chats/${encodeURIComponent(chatId)}?workspace_type=${encodeURIComponent(workspaceType)}`)
+        if (!response.ok) throw new Error("Chat detail request failed")
+        const data = await response.json()
+        if (data.chat.status !== selectedStatus) throw new Error("Chat status changed during detail request")
+        if (!cancelled) setChats(previous => previous.map(chat => (
+          chat.chat_id === chatId && chat.status === selectedStatus && data.chat.status === selectedStatus
+            ? { ...chat, analysis_results_json: data.chat.analysis_results_json }
+            : chat
+        )))
       } catch (error) {
-        console.error("Polling error:", error)
+        if (!cancelled) {
+          console.error("Chat detail error:", error)
+          timer = setTimeout(loadSelectedChat, delay)
+          delay = Math.min(delay * 2, 30000)
+        }
       }
-    }, 2000)
+    }
+    loadSelectedChat()
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [chatId, workspaceType, selectedStatus])
 
-    return () => clearInterval(interval)
-  }, [chats, location.pathname])
+  useEffect(() => {
+    if (!processingIds || !workspaceType) return
+    let cancelled = false
+    let timer
+    let delay = 2000
+
+    async function poll() {
+      try {
+        const response = await fetchChatStatuses(workspaceType, processingIds.split(','))
+        if (!response.ok) throw new Error("Status request failed")
+        const data = await response.json()
+        if (cancelled) return
+        setChats(previous => previous.map(chat => {
+          const update = data.chats.find(item => item.chat_id === chat.chat_id)
+          return update ? { ...chat, ...update } : chat
+        }))
+        delay = 2000
+      } catch (error) {
+        if (cancelled) return
+        console.error("Polling error:", error)
+        delay = Math.min(delay * 2, 30000)
+      }
+      if (!cancelled) timer = setTimeout(poll, delay)
+    }
+
+    timer = setTimeout(poll, delay)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [processingIds, workspaceType])
 
   const workspaceProps = {
     chatId,
@@ -65,78 +100,47 @@ function App() {
     setMessages,
     chats,
     setChats,
-    onNavigateHome: () => navigateTo(ROUTES.LANDING),
+    onNavigateHome: () => onNavigate(ROUTES.LANDING),
+    onNavigate,
+    onSignOut,
   }
 
-  const landing = <LandingPage onStartChat={(route) => navigateTo(route || ROUTES.CHAT)} />
-
-  const content = (
-    <AuthProvider>
-      <AuthModal />
-      <Routes>
-        <Route path={ROUTES.LANDING.path} element={landing} />
-        <Route
-          path={ROUTES.CHAT.path}
-          element={
-            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.CHAT.name}>
-              <div className="flex-1 min-w-0 h-screen">
-                <GeneralWorkspace {...workspaceProps} workspaceType={ROUTES.CHAT.name} />
-              </div>
-            </div>
-          }
-        />
-        <Route
-          path={ROUTES.AUDITOR.path}
-          element={
-            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.AUDITOR.name}>
-              <div className="flex-1 min-w-0 h-screen">
-                <ContractAuditorWorkspace {...workspaceProps} workspaceType={ROUTES.AUDITOR.name} />
-              </div>
-            </div>
-          }
-        />
-        <Route
-          path={ROUTES.LEARNING.path}
-          element={
-            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.LEARNING.name}>
-              <div className="flex-1 min-w-0 h-screen">
-                <SpacedLearningWorkspace {...workspaceProps} workspaceType={ROUTES.LEARNING.name} />
-              </div>
-            </div>
-          }
-        />
-        <Route
-          path={ROUTES.ANALYTICS.path}
-          element={
-            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.ANALYTICS.name}>
-              <div className="flex-1 min-w-0 h-screen">
-                <SpreadsheetAnalyticsWorkspace {...workspaceProps} workspaceType={ROUTES.ANALYTICS.name} />
-              </div>
-            </div>
-          }
-        />
-        <Route
-          path={ROUTES.SIMULATOR.path}
-          element={
-            <div className="h-screen flex bg-[#0B0E14] text-[#DDE6ED] font-sans overflow-hidden" data-workspace={ROUTES.SIMULATOR.name}>
-              <div className="flex-1 min-w-0 h-screen">
-                <InterviewSimulatorWorkspace {...workspaceProps} workspaceType={ROUTES.SIMULATOR.name} />
-              </div>
-            </div>
-          }
-        />
-        <Route path="*" element={landing} />
-      </Routes>
-    </AuthProvider>
+  return (
+    <Routes>
+      <Route path={ROUTES.CHAT.path} element={<GeneralWorkspace {...workspaceProps} />} />
+      <Route path={ROUTES.AUDITOR.path} element={<ContractAuditorWorkspace {...workspaceProps} />} />
+      <Route path={ROUTES.LEARNING.path} element={<SpacedLearningWorkspace {...workspaceProps} />} />
+      <Route path={ROUTES.ANALYTICS.path} element={<SpreadsheetAnalyticsWorkspace {...workspaceProps} />} />
+      <Route path={ROUTES.SIMULATOR.path} element={<InterviewSimulatorWorkspace {...workspaceProps} />} />
+    </Routes>
   );
+}
 
-  return GOOGLE_CLIENT_ID ? (
-    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
-      {content}
-    </GoogleOAuthProvider>
-  ) : (
-    content
-  );
+function AuthenticatedApp() {
+  const { user, loading, signOut } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isWorkspace = Object.values(ROUTES).some(route => route.path === location.pathname && route.path !== ROUTES.LANDING.path);
+  const onNavigate = (route) => navigate(route.path);
+  const onSignOut = async () => {
+    try {
+      await signOut();
+      onNavigate(ROUTES.LANDING);
+    } catch {
+      window.alert('Could not sign out. Please try again.');
+    }
+  };
+  let page = <LandingPage onNavigate={onNavigate} onSignOut={onSignOut} />;
+  if (isWorkspace && user && !loading) page = <AppContent key={user.id} onNavigate={onNavigate} onSignOut={onSignOut} />;
+  else if (isWorkspace) page = loading ? <p className="dawn waiting" role="status">Opening your workspace…</p> : <Navigate to={ROUTES.LANDING.path} replace />;
+  return <><AuthModal />{page}</>;
+}
+
+function App() {
+  const { pathname } = useLocation();
+  if (pathname === '/terms' || pathname === '/privacy') return <LegalPage page={pathname.slice(1)} />;
+  const content = <AuthProvider><AuthenticatedApp /></AuthProvider>;
+  return GOOGLE_CLIENT_ID ? <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>{content}</GoogleOAuthProvider> : content;
 }
 
 export default App;

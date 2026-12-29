@@ -1,0 +1,177 @@
+body:has(.landing) { overflow-x: clip }
+html:has(.landing) { scrollbar-width: none }
+html:has(.landing)::-webkit-scrollbar { display: none }
+
+.landing {
+  --key: #12382f; --ink: #12241f; --mute: #50605a; --mk: #7eeaa6; --night: #0c2b26; --line: #dfe5dd; --e: cubic-bezier(.22, .8, .2, 1);
+  --serif: "Source Serif 4", Georgia, serif; --edge: max(24px, calc(50% - 610px));
+  font: 18px/1.55 Figtree, system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased;
+
+  * { min-width: 0 }
+  button { cursor: pointer }
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 4px }
+  .film { position: relative; height: 1200vh }
+  .stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; background: linear-gradient(#0c2b26 30%, #2f6654 62%, #f0b880 92%, #ffdcae) }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100% }
+  .space { position: absolute; inset: 0; perspective: 1500px }
+
+  nav { --from: #ffc58f; --to: #7eeaa6; position: absolute; z-index: 9; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center; min-height: 78px; padding: 0 var(--edge); font-size: 17px; color: #fff; transition: color .6s }
+  nav::before { content: ""; position: absolute; inset: 0 0 -34px; z-index: -1; pointer-events: none; background: linear-gradient(color-mix(in srgb, var(--top, #0c2b26) 94%, transparent) 45%, transparent) }
+  nav b { font-size: 24px; letter-spacing: -.02em }
+  nav div { display: flex; align-items: center; gap: 32px }
+  nav button { min-height: 44px; display: inline-flex; align-items: center }
+  nav button:not(.btn) { position: relative }
+  nav button:not(.btn)::after { content: ""; position: absolute; left: 0; right: 0; bottom: 7px; height: 2px; border-radius: 2px; background: var(--to); transform: scaleX(0); transform-origin: 100% 50%; transition: transform .45s var(--e) }
+  nav button:not(.btn):is(:hover, :focus-visible)::after { transform: scaleX(1); transform-origin: 0 50%; animation: landing-warm .7s ease-out both }
+  .lit nav { --from: #e08a3c; --to: #1f8a5b; color: var(--ink) }
+
+  .btn { display: inline-flex; align-items: center; min-height: 52px; padding: 0 30px; border-radius: 26px; font-weight: 600; background: #fff; color: var(--key); transition: background .3s, color .3s, transform .3s var(--e) }
+  .btn:hover { transform: translateY(-2px) }
+  .btn:active { transform: scale(.96) }
+  nav .btn { min-height: 44px; padding: 0 22px }
+  .lit nav .btn, .got .btn { background: var(--key); color: #fff }
+  nav .btn:hover, .lit nav .btn:hover { background: var(--mk); color: var(--key) }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+  td, th { padding: 8px 4px; border-bottom: 1px solid var(--line); text-align: right }
+  td:first-child, th:first-child { text-align: left }
+  th { font: 500 14px Figtree, sans-serif; color: var(--mute) }
+  mark { padding: .1em 0; color: var(--ink); background: var(--mk) }
+  .sw { padding: .13em 0; color: var(--ink); background: linear-gradient(var(--mk), var(--mk)) no-repeat 0 0 / var(--sw, 0%) 100% }
+  .pg { position: absolute; left: 50%; top: 50%; width: 400px; height: 530px; margin: -265px 0 0 -200px; padding: 34px 38px; overflow: hidden; border-radius: 4px; background: #fffefb; font: 16px/1.55 var(--serif); color: #33443d; box-shadow: 0 40px 70px -30px rgba(4, 24, 18, .55); will-change: transform, opacity }
+  :is(.pg, .hp, .sl) small { display: flex; justify-content: space-between; gap: 16px; font: 14px/1.4 Figtree, sans-serif; color: var(--mute) }
+  .pg h3 { margin: 18px 0 10px; font: 600 28px/1.12 Figtree, sans-serif; letter-spacing: -.03em }
+  .pg h4 { margin: 18px 0 5px; font: 600 18px/1.3 Figtree, sans-serif }
+  .pg p + p { margin-top: 9px }
+  .pg .hl td { background: var(--mk) }
+  .bars { display: flex; align-items: end; gap: 12px; height: 210px; margin: 24px 0 18px }
+  .bars i { flex: 1; background: #dde5de }
+  .bars i:nth-child(4) { background: var(--mk) }
+  .fog { position: absolute; left: 0; top: 0; width: 40px; height: 53px; transform: scale(10.05); transform-origin: 0 0; background: linear-gradient(var(--f1), var(--f2) 55%, var(--f3)); opacity: 0; will-change: opacity }
+
+  .hp { position: absolute; z-index: 2; left: 50%; top: 0; width: 620px; height: 780px; margin-left: -310px; padding: 44px 56px; border-radius: 5px; background: #fffefb; font: 21px/1.62 var(--serif); color: #44534d; box-shadow: 0 60px 120px -30px rgba(8, 30, 24, .6); transform-origin: 50% 0; will-change: transform, opacity }
+  .hp > * { position: relative }
+  .hp small { padding-bottom: 14px; border-bottom: 1px solid var(--line); font-size: 15px }
+  .hp h3 { margin: 26px 0 12px; font: 600 34px/1.15 Figtree, sans-serif; letter-spacing: -.03em; color: var(--ink) }
+  .hp h4 { margin: 30px 0 8px; font: 600 22px/1.2 Figtree, sans-serif; color: var(--ink) }
+  .hp p + p { margin-top: 14px }
+  .hp .hit { z-index: 1 }
+  .hp .ray { position: absolute; right: calc(100% - 56px); width: min(34vw, 520px); background: linear-gradient(270deg, rgba(110, 230, 154, .75), rgba(110, 230, 154, 0)); clip-path: polygon(100% 0, 100% 100%, 0 74%, 0 26%); transform: scaleX(0); transform-origin: 100% 50%; will-change: transform }
+  .hp .scan { position: absolute; left: 0; right: 0; top: 0; height: 120px; margin-top: -120px; background: linear-gradient(transparent, rgba(126, 234, 166, .45)); border-bottom: 2px solid var(--mk); opacity: 0 }
+  .hp .shade, .hp .glow { position: absolute; inset: 0; border-radius: inherit; opacity: 0; will-change: opacity }
+  .hp .shade { background: linear-gradient(172deg, rgba(70, 140, 112, .5), rgba(150, 205, 170, .24) 24%, rgba(255, 236, 200, .3) 44%, rgba(255, 196, 130, .5) 64%) }
+  .hp .glow { background: radial-gradient(75% 30% at 45% 33%, rgba(116, 232, 158, .36), transparent) }
+  .haze { position: absolute; z-index: 2; inset: 68% 0 0; pointer-events: none; background: linear-gradient(rgba(251, 205, 152, 0), rgba(251, 205, 152, .42) 55%, #fbd09d 94%) }
+
+  h1, h2 { font-weight: 600; text-wrap: balance }
+  .say { position: absolute; z-index: 3; inset: 0; display: flex; flex-direction: column; align-items: center; padding: clamp(96px, 14.5vh, 150px) 20px 0; text-align: center; color: #fff; pointer-events: none }
+  .say > * { pointer-events: auto }
+  .say h1, .say h2 { font-size: clamp(46px, 7.2vw, 104px); line-height: 1; letter-spacing: -.045em }
+  .say p { margin: 18px 0 24px; font-size: clamp(18px, 1.55vw, 22px); color: #e3efe9 }
+  .ending { visibility: hidden }
+  .ending h2 { font-size: clamp(42px, 6vw, 88px) }
+  .askq { position: absolute; z-index: 4; left: 50%; bottom: 9vh; width: min(600px, 100% - 36px); min-height: 66px; padding: 8px 8px 8px 28px; display: flex; align-items: center; justify-content: space-between; border-radius: 34px; background: #fff; font-size: clamp(18px, 1.7vw, 22px); font-weight: 500; box-shadow: 0 24px 60px -16px rgba(4, 24, 18, .6); visibility: hidden }
+  .askq b { padding: 12px 22px; border-radius: 26px; font-size: 16px; font-weight: 600; background: var(--key); color: #fff }
+  .askq span::after { content: ""; display: inline-block; width: 2px; height: 1.1em; margin-left: 3px; background: var(--ink); vertical-align: -.2em }
+  .got { position: absolute; z-index: 4; left: var(--edge); top: 50%; width: min(500px, 39%); visibility: hidden }
+  .got .big { margin-top: 10px; font-size: clamp(38px, 4.9vw, 72px); font-weight: 600; line-height: 1; letter-spacing: -.045em; text-wrap: balance }
+  .got .also { margin: 16px 0 20px; font-size: 20px }
+  .got .tag { display: table; margin-bottom: 22px; padding: 4px 10px; border-radius: 4px; font-weight: 600; background: var(--mk) }
+
+  .ch { position: absolute; z-index: 3; inset: 0; perspective: 1500px; pointer-events: none; visibility: hidden }
+  .ch .t { position: absolute; z-index: 4; left: var(--edge); top: 50%; width: min(460px, 36%); pointer-events: auto }
+  .ch h2 { margin-left: -.04em; font-size: clamp(48px, 6.2vw, 92px); line-height: .96; letter-spacing: -.05em }
+  .ch .t p { margin: 20px 0 14px; font-size: clamp(18px, 1.5vw, 21px); color: #3d4e47 }
+  .go { min-height: 44px; font-weight: 600; text-align: left; text-decoration: underline 2px #38b46c; text-underline-offset: 6px }
+  .go:hover { text-decoration-color: currentColor }
+  .ch .o { position: absolute; left: calc(50% + min(30px, 2vw)); top: 50%; width: min(580px, 46%) }
+  .mv { will-change: transform, opacity }
+  .o h3 { margin-bottom: 24px; font-size: clamp(26px, 2.6vw, 38px); font-weight: 600; line-height: 1.12; letter-spacing: -.03em }
+  .o .q { margin-bottom: 8px; font-size: 19px }
+  .sl { padding: 26px 32px 30px; border-radius: 4px; background: #fffefb; font: 20px/1.62 var(--serif); color: #53625b; box-shadow: 0 1px 2px rgba(50, 35, 10, .14), 0 44px 76px -32px rgba(60, 36, 10, .6) }
+  .sl small { margin-bottom: 14px; font-size: 15px }
+  .sl p + p { margin-top: 10px }
+  .sl td { color: var(--ink) }
+  .sl .r td { background: linear-gradient(var(--mk), var(--mk)) no-repeat 0 0 / var(--sw, 0%) 100% }
+  .fig { margin: 0 0 22px -.04em; font-size: clamp(80px, 11.5vw, 172px); font-weight: 600; line-height: .95; letter-spacing: -.07em; font-variant-numeric: tabular-nums; white-space: nowrap }
+  .deck { position: relative; height: 330px; transform-style: preserve-3d }
+  .cd { position: absolute; inset: 0; padding: 40px 42px; border-radius: 18px; background: #fffefb; box-shadow: 0 1px 2px rgba(50, 35, 10, .14), 0 40px 70px -34px rgba(90, 34, 20, .65); backface-visibility: hidden }
+  .cd b { display: block; font-size: clamp(26px, 2.7vw, 38px); font-weight: 600; line-height: 1.12; letter-spacing: -.03em }
+  .cd.back { font: 22px/1.6 var(--serif) }
+  .cd small { display: block; margin-bottom: 18px; font: 15px Figtree, sans-serif; color: var(--mute) }
+  .cd ul { position: absolute; left: 42px; right: 42px; bottom: 36px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; font: 600 16px Figtree, sans-serif }
+  .cd li { padding: 12px 2px; border-radius: 10px; text-align: center; background: #eef4ee }
+  .ch[data-dark] { color: #fff }
+  .ch[data-dark] .t p { color: #d9e8e1 }
+  .ch[data-dark] h3 { margin-bottom: 34px; font-size: clamp(32px, 4vw, 58px); line-height: 1.05; letter-spacing: -.04em }
+  .ch[data-dark] .sl { max-width: 500px }
+  .two { display: grid; gap: 20px }
+  .two .sl:first-child { margin-right: 9% }
+  .two .sl:last-child { margin-left: 9% }
+
+  .dots { position: absolute; z-index: 8; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 4px; padding: 5px; border-radius: 28px; background: rgba(255, 255, 255, .8); visibility: hidden }
+  .dots button { min-height: 44px; padding: 0 18px; border-radius: 22px; font-size: 16px; font-weight: 500; white-space: nowrap; transition: background .35s, color .35s }
+  .dots button:not([aria-current]):hover { background: rgba(255, 255, 255, .6) }
+  .dots [aria-current] { background: var(--key); color: #fff }
+  .pos { position: fixed; z-index: 12; right: 5px; top: 10px; width: 4px; height: 64px; border-radius: 4px; background: #fff; opacity: .45; pointer-events: none; transition: background .6s }
+  &:has(.lit) .pos { background: var(--key) }
+  footer { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px 48px; padding: 34px var(--edge); font-size: 17px; color: #fff; background: var(--night) }
+  footer b { font-size: 26px; letter-spacing: -.02em }
+  footer p { text-align: right; text-wrap: balance }
+  footer a { display: inline-flex; align-items: center; min-height: 44px; margin-left: 28px; text-decoration: underline; text-underline-offset: 4px }
+
+  .dot { position: fixed; z-index: 50; left: 0; top: 0; color: #fff; pointer-events: none; opacity: 0; transition: opacity .2s, color .25s }
+  .dot.on { opacity: 1 }
+  .dot i { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: currentColor; will-change: transform }
+  .dot i:nth-last-child(2) { opacity: .43 }
+  .dot i:nth-last-child(3) { opacity: .37 }
+  .dot i:nth-last-child(4) { opacity: .31 }
+  .dot i:nth-last-child(5) { opacity: .25 }
+  .dot i:nth-last-child(6) { opacity: .19 }
+  .dot i:nth-last-child(7) { opacity: .14 }
+  .dot i:nth-last-child(8) { opacity: .09 }
+  .dot i:nth-last-child(9) { opacity: .05 }
+  &:has(.lit) .dot, .dot.page { color: var(--key) }
+
+  @media (max-width: 760px) {
+    nav { min-height: 70px; padding: 0 20px }
+    nav div { gap: 24px }
+    .say { padding-top: 104px }
+    .got, .ch .t { left: 20px; right: 20px; top: 84px; width: auto }
+    .got .big { font-size: 38px }
+    .got .also { margin: 8px 0 12px; font-size: 17px }
+    .got .btn, .hp .ray { display: none }
+    .hp { width: 520px; margin-left: -260px; padding: 36px 40px }
+    .ch h2 { font-size: 46px }
+    .ch .t p { margin: 10px 0 4px; font-size: 17px }
+    .ch .o { left: 20px; right: 20px; top: 58%; width: auto }
+    .sl { padding: 18px 20px 20px; font-size: 17px; line-height: 1.5 }
+    .sl small { margin-bottom: 8px; font-size: 14px }
+    .o h3, .ch[data-dark] h3 { margin-bottom: 16px; font-size: 27px }
+    .fig { margin-bottom: 12px; font-size: 88px }
+    .deck { height: 270px }
+    .cd { padding: 26px 24px }
+    .cd.back { font-size: 18px }
+    .cd ul { left: 20px; right: 20px; bottom: 22px; gap: 6px; font-size: 15px }
+    .dots { bottom: 14px; gap: 0; padding: 0 6px }
+    .dots button { width: 44px; padding: 0; display: grid; place-items: center; font-size: 0; background: none !important }
+    .dots button::after { content: ""; width: 9px; height: 9px; border-radius: 9px; background: currentColor; opacity: .35; transition: width .35s, opacity .35s }
+    .dots [aria-current] { color: var(--ink) }
+    .dots [aria-current]::after { width: 26px; opacity: 1 }
+  }
+  @media (max-width: 560px) {
+    nav { font-size: 16px }
+    nav div { gap: 16px }
+    nav b { font-size: 22px }
+    nav .btn { padding: 0 16px }
+    footer { align-items: flex-start; gap: 24px; padding: 28px 20px; font-size: 16px }
+    footer b { font-size: 24px; line-height: 1.1 }
+  }
+  @media (max-height: 660px) and (min-width: 761px) {
+    .ch h2 { font-size: 52px }
+    .fig { font-size: 96px }
+    .sl { padding: 18px 24px; font-size: 17px }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
+}
+@keyframes landing-warm { from { background-color: var(--from) } to { background-color: var(--to) } }

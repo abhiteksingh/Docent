@@ -7,6 +7,7 @@ from fastapi import Header, HTTPException, status
 from backend.app.config.settings import settings
 
 logger = logging.getLogger(__name__)
+INVALID_SESSION = "You've been signed out. Please sign in again."
 
 _jwks_client: Optional[PyJWKClient] = None
 
@@ -18,15 +19,9 @@ def get_jwks_client() -> Optional[PyJWKClient]:
     return _jwks_client
 
 def verify_and_decode_token(token: str) -> Dict[str, Any]:
-    """
-    Cryptographically verifies the Supabase JWT signature and claims.
-    Verifies asymmetric keys (ES256/RS256) via Supabase JWKS, or HS256 with project secret.
-    Rejects forged, tampered, or expired tokens with 401 Unauthorized.
-    """
     jwks_client = get_jwks_client()
     payload = None
 
-    # 1. Asymmetric verification via Supabase JWKS (ES256)
     if jwks_client:
         try:
             signing_key = jwks_client.get_signing_key_from_jwt(token)
@@ -38,21 +33,20 @@ def verify_and_decode_token(token: str) -> Dict[str, Any]:
                 options={"verify_aud": True}
             )
         except (InvalidTokenError, ExpiredSignatureError) as err:
-            logger.debug(f"JWKS verification failed: {err}")
+            logger.debug("JWKS verification failed (%s)", type(err).__name__)
             if not settings.supabase_jwt_secret:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail=f"Cryptographic signature verification failed: {err}"
-                )
+                    detail=INVALID_SESSION
+                ) from None
         except Exception as e:
-            logger.warning(f"Error checking JWKS keys: {e}")
+            logger.warning("Error checking JWKS keys (%s)", type(e).__name__)
             if not settings.supabase_jwt_secret:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Authentication provider key verification failed."
-                )
+                    detail=INVALID_SESSION
+                ) from None
 
-    # 2. Symmetric verification fallback via SUPABASE_JWT_SECRET (HS256)
     if payload is None and settings.supabase_jwt_secret:
         try:
             payload = jwt.decode(
@@ -62,23 +56,23 @@ def verify_and_decode_token(token: str) -> Dict[str, Any]:
                 audience="authenticated",
                 options={"verify_aud": True}
             )
-        except (InvalidTokenError, ExpiredSignatureError) as sec_err:
+        except (InvalidTokenError, ExpiredSignatureError):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Cryptographic signature verification failed: {sec_err}"
-            )
+                detail=INVALID_SESSION
+            ) from None
 
     if payload is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Failed to cryptographically verify token signature against Supabase identity provider."
+            detail=INVALID_SESSION
         )
 
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token missing subject identifier (sub)"
+            detail=INVALID_SESSION
         )
 
     return {
@@ -90,10 +84,6 @@ def verify_and_decode_token(token: str) -> Dict[str, Any]:
 async def get_current_user(
     authorization: Optional[str] = Header(None)
 ) -> Dict[str, Any]:
-    """
-    FastAPI dependency that extracts and verifies the authenticated user from the Supabase JWT.
-    Rejects any unauthenticated, invalid, or forged request with HTTP 401 Unauthorized.
-    """
     if not authorization:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

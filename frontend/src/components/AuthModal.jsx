@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
 import { useAuth } from '../context/AuthContext';
+import { authErrorMessage } from '../api';
+import Popup from './Popup';
 
 const HAS_GOOGLE_CLIENT_ID = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID);
 
@@ -34,6 +36,7 @@ export default function AuthModal() {
 
   const handleClose = () => {
     resetForm();
+    setIsSignUp(false);
     closeAuthModal();
   };
 
@@ -53,9 +56,13 @@ export default function AuthModal() {
     try {
       if (isSignUp) {
         const res = await signUp(email, password);
-        // Detect duplicate email when Supabase email enumeration protection is on
         if (res?.user && (!res.user.identities || res.user.identities.length === 0)) {
-          throw new Error('An account with this email already exists. Please sign in instead.');
+          setError('An account with this email already exists. Please sign in instead.');
+          return;
+        }
+        if (!res?.session) {
+          setError('Sign-in could not be completed. Please try signing in or contact support.');
+          return;
         }
         setWelcomeNotice(true);
         return;
@@ -63,14 +70,13 @@ export default function AuthModal() {
         await signIn(email, password);
       }
 
-      // Successful auth -> forward to target route if requested, otherwise stay on front page
       resetForm();
       closeAuthModal();
       if (authModal.targetRoute) {
         navigate(authModal.targetRoute);
       }
     } catch (err) {
-      setError(err.message || 'Authentication failed. Please check your credentials.');
+      setError(authErrorMessage(err, 'Authentication failed. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -81,7 +87,7 @@ export default function AuthModal() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setError(err.message || 'Google sign-in failed. Please try again.');
+      setError(authErrorMessage(err, 'Google sign-in failed. Please try again.'));
     }
   };
 
@@ -93,14 +99,13 @@ export default function AuthModal() {
         throw new Error('No credential received from Google.');
       }
       await signInWithGoogleIdToken(credentialResponse.credential);
-      // Successful auth -> forward to target route if requested, otherwise stay on front page
       resetForm();
       closeAuthModal();
       if (authModal.targetRoute) {
         navigate(authModal.targetRoute);
       }
     } catch (err) {
-      setError(err.message || 'Google sign-in failed. Please try again.');
+      setError(authErrorMessage(err, 'Google sign-in failed. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -111,175 +116,62 @@ export default function AuthModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200">
-      <div 
-        className="relative w-full max-w-md bg-[#121824] border border-[#27374D] rounded-2xl p-7 shadow-[0_25px_60px_rgba(0,0,0,0.85)] text-[#DDE6ED]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Close Button */}
-        <button
-          onClick={handleClose}
-          className="absolute top-5 right-5 text-[#9DB2BF] hover:text-[#DDE6ED] transition-colors text-lg cursor-pointer bg-transparent border-0"
-          aria-label="Close"
-        >
-          ✕
-        </button>
-
-        {/* Brand Header */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center gap-2 mb-2">
-            <span className="font-sans text-2xl font-bold tracking-tight text-[#DDE6ED]">Docent</span>
-            <span className="w-2 h-2 bg-[#9DB2BF] rounded-full mt-1 shadow-[0_0_8px_#9DB2BF]"></span>
-          </div>
-
-          <p className="text-xs text-[#9DB2BF] font-mono mt-1">
-            Sign in to access your workspaces & documents
-          </p>
-        </div>
-
-        {welcomeNotice ? (
-          <div className="text-center py-6 animate-in fade-in zoom-in-95 duration-200">
-            <div className="w-12 h-12 mx-auto rounded-full bg-emerald-950/80 border border-emerald-500/60 flex items-center justify-center text-xl mb-4 text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.3)]">
-              ✓
-            </div>
-            <h3 className="text-base font-bold text-[#DDE6ED] mb-2">Welcome to Docent!</h3>
-            <p className="text-xs text-[#9DB2BF] leading-relaxed mb-6">
-              Your account has been created successfully. You are now signed in.
-            </p>
-            <button
-              onClick={handleEnterDocent}
-              className="w-full bg-[#27374D] hover:bg-[#526D82] text-[#DDE6ED] py-2.5 rounded-lg text-xs font-bold font-sans transition-all cursor-pointer shadow-md"
-            >
-              Enter Docent →
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* Google OAuth Button */}
-            {HAS_GOOGLE_CLIENT_ID ? (
-              <div className="w-full flex justify-center mb-5 overflow-hidden rounded-xl">
+    <Popup label="Sign in to Docent" onClose={handleClose}>
+      <button type="button" className="cross" onClick={handleClose} aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+      {welcomeNotice ? (
+        <>
+          <h2>Welcome to Docent!</h2>
+          <p>Your account has been created successfully. You are now signed in.</p>
+          <div className="end"><button type="button" className="main" onClick={handleEnterDocent}>Enter Docent</button></div>
+        </>
+      ) : (
+        <>
+          <h2>{isSignUp ? 'Create your account' : 'Sign in to Docent'}</h2>
+          {HAS_GOOGLE_CLIENT_ID ? (
             <GoogleLogin
               onSuccess={handleGoogleSuccess}
               onError={handleGoogleError}
-              theme="filled_black"
+              theme="outline"
               shape="pill"
               size="large"
-              width="380"
+              width={String(Math.min(392, window.innerWidth - 76))}
               text="continue_with"
             />
+          ) : (
+            <button type="button" className="google" onClick={handleGoogleSignIn}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.9C6.2 7.4 8.9 5 12 5z" />
+                <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.6h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.9z" />
+                <path fill="#FBBC05" d="M5.3 14.7c-.2-.7-.4-1.5-.4-2.7s.1-2 .4-2.7L1.6 6.4C.6 8.3 0 10.1 0 12s.6 3.7 1.6 5.6l3.7-2.9z" />
+                <path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.4-6.7-5.3L1.6 16C3.5 19.8 7.4 23 12 23z" />
+              </svg>
+              Continue with Google
+            </button>
+          )}
+          <p className="or">or use your email</p>
+          <div className="choice">
+            <button type="button" aria-pressed={!isSignUp} onClick={() => handleTabSwitch(false)}>Sign In</button>
+            <button type="button" aria-pressed={isSignUp} onClick={() => handleTabSwitch(true)}>Create Account</button>
           </div>
-        ) : (
-          <button
-            onClick={handleGoogleSignIn}
-            type="button"
-            className="w-full flex items-center justify-center gap-3 py-2.5 px-4 bg-[#0B0E14] hover:bg-[#1a2232] border border-[#27374D] hover:border-[#526D82] rounded-xl text-xs font-medium text-[#DDE6ED] transition-all duration-200 cursor-pointer mb-5 shadow-sm"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24">
-              <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.9C6.2 7.4 8.9 5 12 5z" />
-              <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.6h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.9z" />
-              <path fill="#FBBC05" d="M5.3 14.7c-.2-.7-.4-1.5-.4-2.7s.1-2 .4-2.7L1.6 6.4C.6 8.3 0 10.1 0 12s.6 3.7 1.6 5.6l3.7-2.9z" />
-              <path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.4-6.7-5.3L1.6 16C3.5 19.8 7.4 23 12 23z" />
-            </svg>
-            Continue with Google
-          </button>
-        )}
-
-        {/* Divider */}
-        <div className="flex items-center gap-3 mb-5">
-          <div className="flex-1 h-[1px] bg-[#27374D]"></div>
-          <span className="text-[10px] uppercase font-mono text-[#9DB2BF]/80 tracking-wider">or with email</span>
-          <div className="flex-1 h-[1px] bg-[#27374D]"></div>
-        </div>
-
-        {/* Tab Switcher: Sign In vs Sign Up */}
-        <div className="flex bg-[#0B0E14] p-1 rounded-xl border border-[#27374D]/80 mb-5">
-          <button
-            type="button"
-            onClick={() => handleTabSwitch(false)}
-            className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
-              !isSignUp
-                ? 'bg-[#27374D] text-[#DDE6ED] shadow-sm font-semibold'
-                : 'text-[#9DB2BF] hover:text-[#DDE6ED]'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTabSwitch(true)}
-            className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
-              isSignUp
-                ? 'bg-[#27374D] text-[#DDE6ED] shadow-sm font-semibold'
-                : 'text-[#9DB2BF] hover:text-[#DDE6ED]'
-            }`}
-          >
-            Create Account
-          </button>
-        </div>
-
-        {/* Error Banner */}
-        {error && (
-          <div className="mb-4 p-3 rounded-lg bg-red-950/40 border border-red-800/60 text-red-200 text-xs font-sans leading-relaxed">
-            {error}
-          </div>
-        )}
-
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9DB2BF] mb-1.5">
-              Email Address
+          {error && <p className="wrong" role="alert">{error}</p>}
+          <form onSubmit={handleSubmit}>
+            <label>Email Address
+              <input type="email" required autoComplete="email" placeholder="name@company.com"
+                value={email} onChange={(e) => setEmail(e.target.value)} />
             </label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@company.com"
-              className="w-full bg-[#0B0E14] border border-[#27374D] focus:border-[#526D82] focus:ring-1 focus:ring-[#526D82] rounded-xl px-3.5 py-2.5 text-xs text-[#DDE6ED] placeholder-[#526D82] outline-none transition-all font-sans"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9DB2BF] mb-1.5">
-              Password
+            <label>Password
+              <input type="password" required minLength={6} autoComplete={isSignUp ? 'new-password' : 'current-password'} placeholder="••••••••"
+                value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full bg-[#0B0E14] border border-[#27374D] focus:border-[#526D82] focus:ring-1 focus:ring-[#526D82] rounded-xl px-3.5 py-2.5 text-xs text-[#DDE6ED] placeholder-[#526D82] outline-none transition-all font-sans"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-[#27374D] hover:bg-[#526D82] text-[#DDE6ED] border border-[#526D82]/60 hover:border-[#9DB2BF] py-3 rounded-xl text-xs font-bold tracking-wide font-sans transition-all duration-200 cursor-pointer shadow-md disabled:opacity-50 mt-2"
-          >
-            {loading ? 'Please wait...' : isSignUp ? 'Create Free Account' : 'Sign In'}
-          </button>
-        </form>
-
-        {/* Privacy & Zero-Training Trust Notice */}
-        <div className="pt-3 text-center space-y-1.5 border-t border-[#27374D]/40 mt-5">
-          <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#9DB2BF]">
-            <svg className="w-3.5 h-3.5 text-[#526D82] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-            </svg>
-            <span>Your documents & chats are encrypted and never used to train AI</span>
-          </div>
-          <p className="text-[10px] text-[#526D82] leading-normal font-sans">
-            By continuing, you agree to Docent's Terms of Service and Privacy Policy.
-          </p>
-        </div>
-          </>
-        )}
-      </div>
-    </div>
+            <button type="submit" className="main wide" disabled={loading}>
+              {loading ? 'Please wait…' : isSignUp ? 'Create Free Account' : 'Sign In'}
+            </button>
+          </form>
+          <p className="terms">By continuing, you agree to Docent’s <a href="/terms" target="_blank">Terms of Service</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</p>
+        </>
+      )}
+    </Popup>
   );
 }

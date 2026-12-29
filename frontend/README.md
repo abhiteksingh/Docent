@@ -1,31 +1,30 @@
-# 💻 PDF Chatbot Frontend
+# Docent frontend
 
-This directory contains the user interface for the **PDF Chatbot** application. It is built as a single-page React application powered by Vite, styled using Tailwind CSS v4.
+Docent uses React, Vite, and Tailwind CSS. The routes live in
+[`src/routes.js`](src/routes.js), workspace screens in
+[`src/workspaces/`](src/workspaces/), and shared components in
+[`src/components/`](src/components/).
 
-For the full system architecture, backend documentation, database setup, and detailed API guidelines, please see the main project [README.md](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/README.md) at the root level of this repository.
+Use Node.js 22.19.0, the version in [`.nvmrc`](../.nvmrc). From the repository
+root, install dependencies from the lockfile and start Vite.
 
-## 📁 Directory Structure
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
 
-The components under [src/components/](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components) are structured as follows:
+Open [http://localhost:5173](http://localhost:5173). See the [root README](../README.md)
+for backend setup and [frontend build settings](../README.md#frontend-build-settings).
 
-*   **[App.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/App.jsx)**: The top-level state controller. Holds selections for active chat sessions, lists of chats, and loaded messages.
-*   **[Chat.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components/Chat.jsx)**: Main workspace. Triggers file upload requests and handles form submissions to the FastAPI server.
-*   **[SideBar.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components/SideBar.jsx)**: Renders the sidebar showing previous chats list, chat selector buttons, and delete buttons.
-*   **[UploadZone.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components/UploadZone.jsx)**: Handles drag-and-drop actions for PDF ingestion using `react-dropzone`.
-*   **[MessageList.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components/MessageList.jsx) & [MessageBubble.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components/MessageBubble.jsx)**: Renders user prompts and AI responses, showing context badges (e.g., 📄 PDF, 🌐 Web) and token counts.
-*   **[InputArea.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components/InputArea.jsx)**: Contains the text input area with Enter-to-submit keys listener.
-*   **[PdfStatus.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components/PdfStatus.jsx)**: Shows the current status of the PDF.
-*   **[ChatHeader.jsx](file:///c:/Projects/Pdf-Chatbot/PDF-Chatbot/frontend/src/components/ChatHeader.jsx)**: Renders the dashboard's header title and subtitle.
+## Production build
 
-## 🚀 Quick Start
+Set the frontend build settings, then run this from the repository root.
 
-1.  Make sure you have Node.js (v18+) installed.
-2.  Install dependencies:
-    ```bash
-    npm install
-    ```
-3.  Start the development server:
-    ```bash
-    npm run dev
-    ```
-4.  Open the application in your browser at `http://localhost:5173`.
+```bash
+npm --prefix frontend run build
+```
+
+Publish `frontend/dist`. Configure the static host to serve `index.html` for
+client-side routes such as `/workspace/spaced-learning` while serving actual
+asset files normally. If you proxy API requests on the same host, match those
+requests before the frontend fallback.

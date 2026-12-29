@@ -5,26 +5,20 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Auth modal management with intelligent redirect tracking
   const [authModal, setAuthModal] = useState({
     isOpen: false,
     targetRoute: null,
   });
 
   useEffect(() => {
-    // Initial session retrieval
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
       setUser(session?.user ?? null);
       setLoading(false);
     });
 
-    // Real-time auth state listener
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
       setUser(session?.user ?? null);
       setLoading(false);
     });
@@ -90,7 +84,6 @@ export function AuthProvider({ children }) {
     });
     if (error) throw error;
     if (data?.session) {
-      setSession(data.session);
       setUser(data.user);
     }
     return data;
@@ -100,12 +93,10 @@ export function AuthProvider({ children }) {
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
     setUser(null);
-    setSession(null);
   };
 
   const value = {
     user,
-    session,
     loading,
     signIn,
     signUp,
@@ -120,7 +111,6 @@ export function AuthProvider({ children }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const context = useContext(AuthContext);
   if (!context) {
