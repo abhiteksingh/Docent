@@ -154,7 +154,7 @@ async def bg_process_pdf(
         logger.warning("Upload ownership lost for %s; leaving recovery to the sweeper", chat_id)
     except Exception as e:
         logger.error("Failed background processing for chat %s (%s)", chat_id, type(e).__name__)
-        failure_message = f"{e} Nothing was added." if isinstance(e, DocumentExtractionError) else UPLOAD_INTERRUPTED
+        failure_message = f"{e} Delete this chat and try again." if isinstance(e, DocumentExtractionError) else UPLOAD_INTERRUPTED
         if claim:
             try:
                 if chat_repo is not None:
