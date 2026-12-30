@@ -19,7 +19,7 @@ else:
 class Settings(BaseSettings):
     groq_api_key: str
     pinecone_api_key: str
-    pinecone_index_name: str = "pdf-chatbot"
+    pinecone_index_name: str = "docent"
     database_url: str = "sqlite+aiosqlite:///:memory:"
     llm_model: str = "openai/gpt-oss-120b"
     ai_quota_enabled: bool = False

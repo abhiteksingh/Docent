@@ -57,7 +57,7 @@ python -m pip install -r requirements.txt
 npm --prefix frontend ci
 ```
 
-Copy `.env.example` to `backend/.env` and add your own keys. Put `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `frontend/.env`. Docent also needs a Pinecone index named `pdf-chatbot` with 384 dimensions. Then start the API and the website in two terminals.
+Copy `.env.example` to `backend/.env` and add your own keys. Put `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `frontend/.env`. Docent also needs a Pinecone index named `docent` with 384 dimensions. Then start the API and the website in two terminals.
 
 ```bash
 python -m uvicorn backend.serve:create_app --factory --port 8000
