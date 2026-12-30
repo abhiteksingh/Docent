@@ -51,6 +51,7 @@ export function notifyUnauthorized() {
 }
 
 const publicErrorDetails = new Set([
+  "This chat isn't available.",
   "Another request changed this chat. Please try again.",
   "This upload is still processing. Try deleting it again when it finishes.",
   "Could not finish deleting this chat. Please try again.",

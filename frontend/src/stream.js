@@ -126,7 +126,7 @@ export async function streamChat(payload, { signal: externalSignal, onToken, onC
     }
     const message = (didTimeout || err?.name === "AbortError")
       ? "Connection timed out. Please try again."
-      : STREAM_FAILURE;
+      : "Unable to reach Docent. Please try again.";
     if (onError) onError(message);
     onDone?.({ ok: false });
   } finally {
